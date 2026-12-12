@@ -102,7 +102,8 @@ let
   };
 
   soapyuhd-swaar = pkgs.soapyuhd.override { uhd = uhd-swaar; };
-  soapysdr-swaar = pkgs.soapysdr-with-plugins.override { extraPackages = [ soapyuhd-swaar ]; };
+  # SoapySDR with only the patched SoapyUHD module on its plugin path.
+  soapysdr-swaar = pkgs.soapysdr.override { extraPackages = [ soapyuhd-swaar ]; };
 in
 {
   inherit uhd-swaar b210-swaar-host b210-swaar soapyuhd-swaar soapysdr-swaar;
