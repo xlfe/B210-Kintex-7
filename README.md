@@ -143,6 +143,13 @@ and check the hash, see [release/mixed-n8](release/mixed-n8/README.md).
 Evidence: [capability mode](docs/evidence/5-capability.md). Design
 note: [capability mode](docs/SDR-capability-mode.md).
 
+### 6. Host tools for capability mode
+
+Python libraries for the lane and spectrum packet formats and for lane
+and spectrum control, with tests, and C++ tools: an offline frame
+decoder, an FPGA DNA reader and the reference receiver used to qualify
+this release. See [host/README.md](host/README.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>
@@ -180,6 +187,8 @@ The detailed user manual (Windows and Ubuntu setup, SDRangel, URH, GNU Radio, SD
 | `docs/` | Quick Start Guide (Markdown and PDF), FPGA design notes (`SDR-*.md`) and [evidence summaries](docs/evidence) |
 | `tests/` | Offline test suite: RTL testbenches, cocotb and Python model tests |
 | `scripts/` | Build, rebuild, timing and CDC report, and analysis scripts |
+| `host/` | Host tools for capability mode: Python libraries and C++ programs |
+| `release/` | Exact build steps and expected hashes for the released images |
 | `images/` | Product photos |
 
 ## Downloads (Releases)
