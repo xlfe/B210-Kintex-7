@@ -1,0 +1,180 @@
+`timescale 1ns/1ps
+module b210_identity_tb;
+  reg clk = 0;
+  always #5 clk = ~clk;
+  reg [31:0] input_0 = 32'hdeadbeef, input_1 = 32'habcd1234;
+  integer impulses = 0;
+  always @(negedge clk)
+    if (radio_1.rx_fe == 32'h40000000)
+      impulses = impulses + 1;
+  reg rst = 1, valid = 0, last = 0;
+  reg [63:0] command = 0;
+  reg [63:0] reply_0, reply_1, reply_control;
+  localparam [63:0] BUILD_ID = 64'h123456789abcdef1;
+
+  // Exercise the actual radio readback and settings registers without
+  // elaborating the unrelated vendor DSP and transport IP.
+  radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_BUILD_ID(BUILD_ID))
+      radio_0(.radio_clk(clk), .radio_rst(rst), .rx(input_0));
+  radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_BUILD_ID(BUILD_ID),
+                 .B210_RX_PATTERN(1))
+      radio_1(.radio_clk(clk), .radio_rst(rst), .rx(input_1));
+  radio_legacy #(.USER_SETTINGS(0))
+      control(.radio_clk(clk), .radio_rst(rst));
+
+  task write_register(input [7:0] addr, input [31:0] word);
+    @(negedge clk);
+    command = 64'h8000001000040050;
+    last = 0;
+    valid = 1;
+    @(negedge clk);
+    command = {24'd0, addr, word};
+    last = 1;
+    @(negedge clk);
+    valid = 0;
+    wait (radio_0.resp_tlast_r && radio_0.resp_tvalid_r);
+    if (!radio_1.resp_tlast_r || !radio_1.resp_tvalid_r ||
+        !control.resp_tlast_r || !control.resp_tvalid_r)
+      $fatal(1, "Radio response timing mismatch");
+    reply_0 = radio_0.resp_tdata_r;
+    reply_1 = radio_1.resp_tdata_r;
+    reply_control = control.resp_tdata_r;
+    @(negedge clk);
+  endtask
+
+  task read_identity(input [7:0] slot, input [63:0] expected);
+    write_register(255, slot);
+    write_register(32, 7);
+    if (reply_0 !== expected || reply_1 !== (slot == 1 ? 64'h4232314b00010001 :
+                      slot == 2 ? 64'd3 : expected) || reply_control !== 0)
+      $fatal(1, "Identity slot %d readback disagreement", slot);
+  endtask
+
+  task set_pattern(input [31:0] mode);
+    write_register(253, 8);
+    write_register(254, mode);
+  endtask
+
+  task check_mode(input [63:0] expected);
+    write_register(255, 4);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "Mode readback disagrees for expected mode %0d", expected);
+  endtask
+
+  reg pattern_write = 0;
+  reg [31:0] pattern_command = 0;
+  wire [31:0] pattern_sample;
+  b210_rx_pattern pattern_unit(
+    .clk(clk), .rst(rst), .configure(pattern_write), .command(pattern_command),
+    .samples_in(32'h12345678), .samples_out(pattern_sample), .mode()
+  );
+
+  task load_pattern(input [31:0] mode);
+    @(negedge clk);
+    pattern_write = 1;
+    pattern_command = mode;
+    @(negedge clk);
+    pattern_write = 0;
+  endtask
+
+  task expect_sample(input [31:0] expected);
+    if (pattern_sample !== expected)
+      $fatal(1, "Sample %h does not match expected %h", pattern_sample, expected);
+    @(negedge clk);
+  endtask
+
+  initial begin
+    #10000 $fatal(1, "Control simulation timeout");
+  end
+
+  initial begin
+    force radio_0.ctrl_tdata_proc = command;
+    force radio_0.ctrl_tlast_proc = last;
+    force radio_0.ctrl_tvalid_proc = valid;
+    force radio_0.resp_tready_r = 1'b1;
+    force radio_1.ctrl_tdata_proc = command;
+    force radio_1.ctrl_tlast_proc = last;
+    force radio_1.ctrl_tvalid_proc = valid;
+    force radio_1.resp_tready_r = 1'b1;
+    force control.ctrl_tdata_proc = command;
+    force control.ctrl_tlast_proc = last;
+    force control.ctrl_tvalid_proc = valid;
+    force control.resp_tready_r = 1'b1;
+    force radio_0.loopback = 1'b0;
+    force radio_1.loopback = 1'b0;
+    repeat (2) @(negedge clk);
+    rst = 0;
+
+    write_register(21, 32'ha5a55a5a);
+    write_register(32, 0);
+    if (reply_0 !== reply_control || reply_1 !== reply_control ||
+        reply_control !== 64'h00000000a5a55a5a)
+      $fatal(1, "Legacy test register readback changed");
+
+    read_identity(1, 64'h4232314b00010000);
+    read_identity(2, 1);
+    read_identity(3, BUILD_ID);
+    read_identity(255, 0);
+    // UHD writes twice to the user settings bus to fill scratch slot 0.
+    write_register(253, 0);
+    write_register(254, 32'h89abcdef);
+    write_register(253, 1);
+    write_register(254, 32'h01234567);
+    read_identity(0, 64'h0123456789abcdef);
+    // A user write outside the scratch registers cannot overwrite identity.
+    write_register(253, 6);
+    write_register(254, 32'd0);
+    read_identity(3, BUILD_ID);
+    @(negedge clk);
+    rst = 1;
+    repeat (2) @(negedge clk);
+    rst = 0;
+    read_identity(0, 0);
+    read_identity(3, BUILD_ID);
+    check_mode(0);
+    if (radio_1.rx_fe !== input_1) $fatal(1, "Reset bypass");
+    set_pattern(1);
+    check_mode(1);
+    if (radio_0.rx_fe !== input_0 || radio_1.rx_fe !== 32'h4000e000)
+      $fatal(1, "Constant pattern or radio isolation");
+    set_pattern(32'h8000_0000);
+    check_mode(1);
+    set_pattern(2);
+    check_mode(2);
+    if (impulses != 1 || radio_1.rx_fe !== 0) $fatal(1, "Impulse length");
+    set_pattern(0);
+    check_mode(0);
+    input_1 = 32'h76351234;
+    #1;
+    if (radio_1.rx_fe !== input_1) $fatal(1, "Bypass adds latency");
+    force radio_1.tx = 32'h4567890a;
+    force radio_1.loopback = 1'b1;
+    #1;
+    if (radio_1.rx_fe !== 32'h4567890a) $fatal(1, "Legacy loopback bypass");
+    load_pattern(3);
+    repeat (2) begin
+      expect_sample(32'h40000000);
+      expect_sample(32'h00004000);
+      expect_sample(32'hc0000000);
+      expect_sample(32'h0000c000);
+    end
+    load_pattern(4);
+    repeat (16) @(negedge clk);
+    expect_sample(32'h00000b6d);
+    expect_sample(32'h000006db);
+    expect_sample(32'h00000db6);
+    expect_sample(32'h00000b6d);
+    repeat (12) @(negedge clk);
+    expect_sample(32'h0b6d068a);
+    expect_sample(32'h06db0d14);
+    expect_sample(32'h0db60a28);
+    expect_sample(32'h0b6d0451);
+    load_pattern(4);
+    expect_sample(0);
+    repeat (15) @(negedge clk);
+    expect_sample(32'h00000b6d);
+    $display("B210_IDENTITY_PASS");
+    $finish;
+  end
+endmodule

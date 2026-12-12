@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run a Vivado tool for the project scripts.
+#
+# Usage: scripts/vivado-sandbox [--tool xsim|xelab|xvlog|xvhdl] [arguments...]
+#
+# The tool comes from $VIVADO_ROOT/bin when VIVADO_ROOT is set, otherwise
+# from PATH. Set VIVADO_ROOT to the Vivado install directory, for example
+# /opt/Xilinx/2026.2/Vivado. The project was built with Vivado 2026.2.
+set -euo pipefail
+
+tool=vivado
+if [[ ${1:-} == --tool ]]; then
+    tool=${2:-}
+    case $tool in
+        xsim | xelab | xvlog | xvhdl) shift 2 ;;
+        *)
+            printf 'Expected --tool xsim, xelab, xvlog or xvhdl\n' >&2
+            exit 2
+            ;;
+    esac
+fi
+
+if [[ -n ${VIVADO_ROOT:-} ]]; then
+    exec "$VIVADO_ROOT/bin/$tool" "$@"
+fi
+exec "$tool" "$@"

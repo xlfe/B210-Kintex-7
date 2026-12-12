@@ -300,6 +300,12 @@ module b200_core
    wire [31:0] fe0_gpio_out32;
    assign fe0_gpio_out = fe0_gpio_out32[7:0];
 
+`ifdef B210_IMAGE_BUILD_ID
+   localparam [63:0] B210_BUILD_ID = `B210_IMAGE_BUILD_ID;
+`else
+   localparam [63:0] B210_BUILD_ID = 64'd0;
+`endif
+
    radio_legacy #(
       .RADIO_FIFO_SIZE(RADIO_FIFO_SIZE),
       .SAMPLE_FIFO_SIZE(SAMPLE_FIFO_SIZE),
@@ -307,7 +313,9 @@ module b200_core
       .NEW_HB_INTERP(1),
       .NEW_HB_DECIM(1),
       .SOURCE_FLOW_CONTROL(0),
-      .USER_SETTINGS(0),
+      .USER_SETTINGS(1),
+      .B210_EXTENSION(1), .B210_RX_PATTERN(1),
+      .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_0 (
       .radio_clk(radio_clk), .radio_rst(radio_rst),
@@ -339,7 +347,9 @@ module b200_core
       .NEW_HB_INTERP(1),
       .NEW_HB_DECIM(1),
       .SOURCE_FLOW_CONTROL(0),
-      .USER_SETTINGS(0),
+      .USER_SETTINGS(1),
+      .B210_EXTENSION(1), .B210_RX_PATTERN(1),
+      .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_1 (
       .radio_clk(radio_clk), .radio_rst(radio_rst),

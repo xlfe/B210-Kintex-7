@@ -9,6 +9,34 @@ This fork keeps OpenSourceSDRLab's schematic, mechanical files and FPGA source p
   <img src="images/B210-Kintex-7-angle-1.jpg" alt="B210 Kintex-7, angled view" width="45%">
 </p>
 
+## What this fork changes
+
+Each item below was added by one commit on the `B210-Kintex7-SWAAR`
+branch. Each commit is a state that was built and tested. Its evidence
+summary is in [docs/evidence](docs/evidence).
+
+### 1. Foundation: reproducible build, identity, test patterns and clock-crossing fixes
+
+- **Vivado 2026.2 build.** The vendor's IP configurations are upgraded
+  for Vivado 2026.2. Two fresh builds produced the same image byte for
+  byte, so every later image starts from a reproducible base.
+- **Control interface and build ID.** The FPGA reports a magic number,
+  interface version, capability bitmap and 64-bit build ID through the
+  UHD user-settings bus, so software can tell which image is loaded.
+  Stock UHD keeps working.
+- **Digital test patterns.** Each radio can inject a constant, impulse,
+  tone or PRBS before the DDC, off by default. This checks the whole
+  digital receive path without RF equipment.
+- **Clock-crossing constraints.** Blanket false paths between the bus
+  and radio clocks are replaced with constraints that keep FIFO
+  datapath and bus-skew limits checked by the tools.
+
+Evidence: [foundation](docs/evidence/1-foundation.md). Design notes:
+[F0b](docs/SDR-F0b-development-control.md),
+[F2a](docs/SDR-F2a-control-identity.md),
+[F2b](docs/SDR-F2b-rx-pattern.md),
+[F3a](docs/SDR-F3a-cdc-constraints.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>
@@ -41,9 +69,11 @@ The detailed user manual (Windows and Ubuntu setup, SDRangel, URH, GNU Radio, SD
 |---|---|
 | `hardware/B210-Kintex-7_Schematic.pdf` | Board schematic, revision V2.1 (PDF) |
 | `hardware/mechanical/` | Board outline (DWG) and 3D model (STEP) |
-| `fpga/` | Vivado 2024.1 project of the FPGA image (`B210_Project_Firmwire.xpr`), based on the Ettus Research USRP B200/B210 FPGA design |
+| `fpga/` | Vivado project of the FPGA image (`B210_Project_Firmwire.xpr`), based on the Ettus Research USRP B200/B210 FPGA design. Upgraded for Vivado 2026.2 in this fork |
 | `examples/gnuradio/` | GNU Radio Companion example flowgraphs |
-| `docs/` | Quick Start Guide (Markdown and PDF) |
+| `docs/` | Quick Start Guide (Markdown and PDF), FPGA design notes (`SDR-*.md`) and [evidence summaries](docs/evidence) |
+| `tests/` | Offline test suite: RTL testbenches, cocotb and Python model tests |
+| `scripts/` | Build, rebuild, timing and CDC report, and analysis scripts |
 | `images/` | Product photos |
 
 ## Downloads (Releases)

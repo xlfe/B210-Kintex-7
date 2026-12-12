@@ -18,6 +18,9 @@ module radio_legacy
     parameter NEW_HB_DECIM = 0,
     parameter SOURCE_FLOW_CONTROL = 0,
     parameter USER_SETTINGS = 0,
+    parameter B210_EXTENSION = 0,
+    parameter B210_RX_PATTERN = 0,
+    parameter [63:0] B210_BUILD_ID = 0,
     parameter DEVICE = "SPARTAN6"
   )
   (input radio_clk, input radio_rst,
@@ -164,7 +167,10 @@ module radio_legacy
       .ready(1'b1), .readback(rb_data),
       .debug(debug_radio_ctrl_proc));
 
-   reg [63:0]     rb_data_user;
+   wire [63:0]    rb_data_user;
+   wire [31:0] rx_pattern_input;
+   wire [31:0] rx_fe;
+
 generate
    if (USER_SETTINGS == 1) begin
       wire           set_stb_user;
@@ -207,15 +213,38 @@ generate
         (.clk(radio_clk), .rst(radio_rst), .strobe(set_stb_user), .addr(set_addr_user), .in(set_data_user),
          .out(user_reg_1_value), .changed());
 
+      wire [63:0] extension_readback;
+      wire [2:0] rx_pattern_mode;
+      if (B210_EXTENSION && B210_RX_PATTERN) begin : gen_rx_pattern
+         b210_rx_pattern rx_pattern
+           (.clk(radio_clk), .rst(radio_rst),
+            .configure(set_stb_user && set_addr_user == 8'd8),
+            .command(set_data_user), .samples_in(rx_pattern_input),
+            .samples_out(rx_fe), .mode(rx_pattern_mode));
+      end else begin : gen_no_rx_pattern
+         assign rx_fe = rx_pattern_input;
+         assign rx_pattern_mode = 0;
+      end
+      if (B210_EXTENSION) begin : gen_extension
+         b210_extension_readback #(.BUILD_ID(B210_BUILD_ID), .RX_PATTERN(B210_RX_PATTERN)) identity
+           (.slot(rb_addr_user), .value(extension_readback));
+      end else begin : gen_no_extension
+         assign extension_readback = 0;
+      end
+
+      reg [63:0] user_readback;
+      assign rb_data_user = user_readback;
       always @* begin
          case(rb_addr_user)
-            8'd0 : rb_data_user <= {user_reg_1_value, user_reg_0_value};
-            default : rb_data_user <= 64'd0;
+            8'd0 : user_readback <= {user_reg_1_value, user_reg_0_value};
+            8'd4 : user_readback <= {61'd0, rx_pattern_mode};
+            default : user_readback <= extension_readback;
          endcase
       end
 
    end else begin    //for USER_SETTINGS == 1
-      always @* rb_data_user <= 64'd0;
+      assign rb_data_user = 64'd0;
+      assign rx_fe = rx_pattern_input;
    end
 endgenerate
 
@@ -441,9 +470,7 @@ endgenerate
       .debug(debug_rx_control));
 
    wire [31:0] 	     debug_ddc_chain;
-
-   // Digital Loopback TX -> RX (Pipeline immediately inside rx_frontend).
-   wire [31:0] 	     rx_fe = loopback ? tx : rx;
+   assign rx_pattern_input = loopback ? tx : rx;
 
    ddc_chain #(.BASE(SR_RX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_DECIM(NEW_HB_DECIM), .DEVICE(DEVICE)) ddc_chain
      (.clk(radio_clk), .rst(radio_rst), .clr(1'b0),

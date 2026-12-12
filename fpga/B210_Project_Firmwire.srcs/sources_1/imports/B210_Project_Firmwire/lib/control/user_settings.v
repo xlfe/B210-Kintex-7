@@ -64,3 +64,68 @@ module user_settings
    
 endmodule // user_settings
 
+// Read-only identity slots for the B210 Kintex-7 extension.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+module b210_extension_readback #(
+    parameter [63:0] BUILD_ID = 64'd0,
+    parameter RX_PATTERN = 0
+) (
+    input [7:0] slot,
+    output reg [63:0] value
+);
+    always @*
+      case (slot)
+        8'd1: value = {32'h4232314b, 16'd1, 15'd0, RX_PATTERN != 0}; // ABI 1.x
+        8'd2: value = {62'd0, RX_PATTERN != 0, 1'b1}; // Capability bitmap
+        8'd3: value = BUILD_ID;
+        default: value = 0;
+      endcase
+endmodule
+
+// Runs on the DDC input clock. An accepted mode write restarts the sequence.
+// SPDX-License-Identifier: LGPL-3.0-or-later
+module b210_rx_pattern (
+    input clk,
+    input rst,
+    input configure,
+    input [31:0] command,
+    input [31:0] samples_in,
+    output reg [31:0] samples_out,
+    output reg [2:0] mode
+);
+    reg [31:0] sequence_state;
+    initial mode = 0;
+
+    always @(posedge clk) begin
+      if (rst) begin
+        mode <= 0;
+        sequence_state <= 1;
+      end else if (configure && command <= 4) begin
+        mode <= command[2:0];
+        sequence_state <= 1;
+      end else begin
+        case (mode)
+          2: sequence_state <= 0;
+          3: sequence_state[1:0] <= sequence_state[1:0] + 2'd1;
+          4: sequence_state <= {sequence_state[30:0],
+            sequence_state[31] ^ sequence_state[21] ^ sequence_state[1] ^ sequence_state[0]};
+          default: sequence_state <= 1;
+        endcase
+      end
+    end
+
+    always @* begin
+      case (mode)
+        1: samples_out = 32'h4000_e000; // I = +1/2, Q = -1/4 full scale
+        2: samples_out = sequence_state[0] ? 32'h4000_0000 : 32'd0;
+        3: case (sequence_state[1:0])
+             1: samples_out = 32'h4000_0000;
+             2: samples_out = 32'h0000_4000;
+             3: samples_out = 32'hc000_0000;
+             0: samples_out = 32'h0000_c000;
+           endcase
+        4: samples_out = {4'd0, sequence_state[31:20], 4'd0, sequence_state[15:4]};
+        default: samples_out = samples_in;
+      endcase
+    end
+endmodule

@@ -1,0 +1,7 @@
+{
+  "control_defaults": {"decimation": 1, "profile": "bypass"},
+  "adc_bits": 12,
+  "threshold": 2000,
+  "counter_bits": 2,
+  "pps_max_age_ns": 1500000000
+}
