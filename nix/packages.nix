@@ -1,0 +1,112 @@
+# Packages for the B210-Kintex7-SWAAR release.
+{ pkgs }:
+
+let
+  inherit (pkgs) lib;
+
+  release = "swaar-1.0";
+  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download/${release}";
+
+  # Each release image, fetched and checked by its SHA-256.
+  images = {
+    capability = pkgs.fetchurl {
+      url = "${assets}/b210-kintex7-swaar-capability-ca08000000000006.bin";
+      sha256 = "548f4309319a1a178ee1e6324ddbf4c02b0b4ac745249ecdb8cfa099d1ad566f";
+    };
+    wideband = pkgs.fetchurl {
+      url = "${assets}/b210-kintex7-swaar-wideband-5c12000000000021.bin";
+      sha256 = "8874471658b62e4af6e681b50f4c85bfcde94d1bb27b163c19ba3d0882966ce6";
+    };
+  };
+
+  # UHD 4.11.0.0 with the C0 extension patches from the public fork.
+  uhd-swaar = pkgs.uhd.overrideAttrs (old: {
+    pname = "uhd-swaar";
+    version = "4.11.0.0-swaar";
+    src = pkgs.fetchFromGitHub {
+      owner = "xlfe";
+      repo = "uhd";
+      rev = "f11f9dd011fa4dafa389ed1fa3470a3831e185b9";
+      # Replace with the hash Nix reports on the first build.
+      hash = lib.fakeHash;
+    };
+  });
+
+  # One UHD images folder per release image. Each holds the stock
+  # images from the patched UHD package, with usrp_b210_fpga.bin
+  # replaced by the chosen release image.
+  imagesFor = name: image: pkgs.runCommand "b210-swaar-images-${name}" { } ''
+    mkdir -p $out/share/uhd/images
+    stock=${uhd-swaar}/share/uhd/images
+    if [ -d "$stock" ]; then
+      cp -r --no-preserve=mode "$stock"/. $out/share/uhd/images/
+    else
+      echo "warning: ${uhd-swaar.name} has no images folder; only the FPGA image is installed" >&2
+    fi
+    rm -f $out/share/uhd/images/usrp_b210_fpga.bin
+    cp ${image} $out/share/uhd/images/usrp_b210_fpga.bin
+  '';
+
+  b210-swaar-images = lib.mapAttrs imagesFor images;
+
+  # Host tools for capability mode.
+  b210-swaar-host = pkgs.stdenv.mkDerivation {
+    pname = "b210-swaar-host";
+    version = release;
+    src = ../host;
+    sourceRoot = "host/cpp";
+    nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
+    buildInputs = [ uhd-swaar pkgs.boost ];
+    postInstall = ''
+      mkdir -p $out/share/b210-swaar/python
+      cp ${../host/python}/*.py $out/share/b210-swaar/python/
+      rm -f $out/share/b210-swaar/python/test_*.py
+    '';
+  };
+
+  # Choose the image per command:
+  #   b210-swaar capability uhd_usrp_probe
+  #   b210-swaar wideband rx_samples_to_file --rate 56e6 ...
+  #   b210-swaar path capability      (prints the image path for fpga=)
+  b210-swaar = pkgs.writeShellApplication {
+    name = "b210-swaar";
+    runtimeInputs = [ uhd-swaar ];
+    text = ''
+      usage() {
+        printf 'Usage: b210-swaar capability|wideband COMMAND [ARGS...]\n' >&2
+        printf '       b210-swaar path capability|wideband\n' >&2
+        exit 2
+      }
+      [ $# -ge 1 ] || usage
+      case "$1" in
+        capability) dir=${b210-swaar-images.capability}/share/uhd/images ;;
+        wideband) dir=${b210-swaar-images.wideband}/share/uhd/images ;;
+        path)
+          [ $# -eq 2 ] || usage
+          case "$2" in
+            capability) echo ${images.capability} ;;
+            wideband) echo ${images.wideband} ;;
+            *) usage ;;
+          esac
+          exit 0
+          ;;
+        *) usage ;;
+      esac
+      shift
+      [ $# -ge 1 ] || usage
+      export UHD_IMAGES_DIR="$dir"
+      export PYTHONPATH="${b210-swaar-host}/share/b210-swaar/python''${PYTHONPATH:+:$PYTHONPATH}"
+      exec "$@"
+    '';
+  };
+
+  soapyuhd-swaar = pkgs.soapyuhd.override { uhd = uhd-swaar; };
+  soapysdr-swaar = pkgs.soapysdr-with-plugins.override { extraPackages = [ soapyuhd-swaar ]; };
+in
+{
+  inherit uhd-swaar b210-swaar-host b210-swaar soapyuhd-swaar soapysdr-swaar;
+  b210-swaar-images-capability = b210-swaar-images.capability;
+  b210-swaar-images-wideband = b210-swaar-images.wideband;
+  b210-swaar-image-capability = images.capability;
+  b210-swaar-image-wideband = images.wideband;
+}

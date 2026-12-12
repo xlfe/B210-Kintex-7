@@ -164,6 +164,44 @@ The patched UHD for capability mode is the [`uhd`](uhd) submodule.
 Release notes, qualified operating points and known limitations:
 [release/RELEASE-NOTES.md](release/RELEASE-NOTES.md).
 
+### 8. Nix deployment
+
+`flake.nix` installs everything on one Nix or NixOS host:
+
+- both release images, downloaded from the release and checked by
+  SHA-256;
+- UHD 4.11.0.0 built from the patched [`uhd`](uhd) fork;
+- the host tools, and SoapySDR with SoapyUHD built against the
+  patched UHD;
+- `b210-swaar`, which picks the FPGA image per command.
+
+Choose the image when you run a program. UHD loads it when it opens
+the board:
+
+```sh
+b210-swaar wideband uhd_usrp_probe
+b210-swaar capability b210-capability-rx ...
+uhd_usrp_probe --args "fpga=$(b210-swaar path capability)"
+```
+
+On NixOS, add the module:
+
+```nix
+{
+  inputs.b210-swaar.url = "github:xlfe/B210-Kintex-7/B210-Kintex7-SWAAR";
+  # in your system configuration:
+  imports = [ inputs.b210-swaar.nixosModules.default ];
+  services.b210-swaar = {
+    enable = true;
+    defaultImage = "wideband"; # or "capability"
+  };
+}
+```
+
+The module sets `UHD_IMAGES_DIR` to the default image and installs
+UHD's udev rules. Without NixOS, use `nix run
+github:xlfe/B210-Kintex-7/B210-Kintex7-SWAAR -- wideband uhd_usrp_probe`.
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>
@@ -205,6 +243,7 @@ The detailed user manual (Windows and Ubuntu setup, SDRangel, URH, GNU Radio, SD
 | `host/` | Host tools for capability mode: Python libraries and C++ programs |
 | `release/` | Exact build steps and expected hashes for the released images |
 | `uhd/` | Submodule: UHD 4.11.0.0 with the C0 extension patches, needed for capability mode |
+| `flake.nix`, `nix/` | Nix packages and a NixOS module for the images, patched UHD and tools |
 | `images/` | Product photos |
 
 ## Downloads (Releases)
