@@ -16,6 +16,7 @@ def test_identity_readback_against_rtl(tmp_path):
     lib = next((ROOT / "fpga").glob("*.srcs/sources_1/imports/B210_Project_Firmwire/lib"))
     sources = [lib / name for name in (
         "radio_200/radio_legacy.v", "control/user_settings.v", "control/setting_reg.v",
+        "control/b210_adc_monitor.v",
         "control_200/radio_ctrl_proc.v", "timing/time_compare.v",
     )]
     image = tmp_path / "identity"

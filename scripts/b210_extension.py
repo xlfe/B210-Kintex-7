@@ -2,8 +2,12 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
+from gnss_clock_measure import (
+    REFERENCE_CLOCK_CAPABILITY, measure_device_clocks,
+)
 from offline_measure import fingerprint
 
 
@@ -21,6 +25,10 @@ CIC_COMPENSATION_CAPABILITY = 4096
 WIDEBAND_RX_CAPABILITY = 8192
 RX_CIC_MODES = ("vendor", "rne")
 TX_CIC_MODES = RX_CIC_MODES
+PPS_HEALTH_CAPABILITY = 4
+PPS_AUTO_CAPABILITY = 8
+ADC_MONITOR_CAPABILITY = 16
+PPS_SOURCES = ("gpsdo", "external", "internal", "none")
 RX_PATTERNS = ("off", "constant", "impulse", "tone", "prbs")
 
 
@@ -135,6 +143,84 @@ def set_wideband_rx(registers, identity, enabled):
                          "wideband RX", enabled)
 
 
+def read_pps_health(registers, identity):
+    """Read a coherent period and age pair for each input in radio clocks."""
+    if not int(identity["capabilities"], 16) & PPS_HEALTH_CAPABILITY:
+        raise ValueError("Image does not advertise PPS health")
+    selected = registers.peek64(40)
+    if not 0 <= selected < len(PPS_SOURCES):
+        raise ValueError(f"Invalid active PPS source {selected}")
+
+    sources = {}
+    for index, name in enumerate(PPS_SOURCES[:3]):
+        offset = 48 + 16 * index
+        for _ in range(4):
+            period = registers.peek64(offset)
+            age = registers.peek64(offset + 8)
+            if period >> 32 == age >> 32:
+                break
+        else:
+            raise ValueError(f"PPS health changed while reading {name}")
+        count = period >> 32
+        sources[name] = {
+            "edges": count,
+            "period_radio_clocks": period & 0xFFFFFFFF or None,
+            "age_radio_clocks": age & 0xFFFFFFFF,
+        }
+    return {"active_source": PPS_SOURCES[selected], "sources": sources}
+
+
+def read_pps_auto(registers):
+    """Read the automatic policy and the two input qualification flags."""
+    value = registers.peek64(96)
+    return {"enabled": bool(value & 1), "gpsdo_qualified": bool(value & 2),
+            "external_qualified": bool(value & 4)}
+
+
+def set_pps_auto(registers, identity, enable):
+    """Set the board-wide automatic policy through radio 0."""
+    if not int(identity["capabilities"], 16) & PPS_AUTO_CAPABILITY:
+        raise ValueError("Image does not advertise automatic PPS")
+    registers.poke32(36, int(enable))
+    if read_pps_auto(registers)["enabled"] != enable:
+        raise ValueError("Automatic PPS readback does not match the requested mode")
+
+
+def configure_adc_monitor(registers, command):
+    """Set the accumulation state or clear the live ADC epoch."""
+    mode = {"off": 0, "on": 1, "clear": 2}[command]
+    registers.poke32(104, mode)
+    control = registers.peek64(104)
+    if (mode < 2 and (control & 1) != mode) or (mode == 2 and control & 2):
+        raise ValueError("ADC monitor control readback does not match the request")
+
+
+def read_adc_snapshot(registers, identity, command=None):
+    """Capture a coherent snapshot of the pre-DDC converter counters."""
+    if not int(identity["capabilities"], 16) & ADC_MONITOR_CAPABILITY:
+        raise ValueError("Image does not advertise ADC telemetry")
+    if command is not None:
+        configure_adc_monitor(registers, command)
+    generation = ((registers.peek64(104) >> 32) + 1) & 0xFFFFFFFF
+    registers.poke32(104, 3)
+    status = registers.peek64(104)
+    clips = registers.peek64(112)
+    peaks = registers.peek64(120)
+    if status >> 32 != generation or not status & 2 or status != registers.peek64(104):
+        raise ValueError("ADC snapshot is missing or changed during readback")
+
+    return {
+        "enabled": bool(status & 1),
+        "generation": generation,
+        "samples": peaks >> 32,
+        "sample_count_saturated": bool(status & 64),
+        "i": {"peak": peaks & 0xFFF, "rail_count": clips & 0xFFFFFFFF,
+              "rail_seen": bool(status & 4), "rail_count_saturated": bool(status & 16)},
+        "q": {"peak": (peaks >> 12) & 0xFFF, "rail_count": clips >> 32,
+              "rail_seen": bool(status & 8), "rail_count_saturated": bool(status & 32)},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -150,6 +236,16 @@ def main():
     parser.add_argument("--tx-output-mode", choices=RX_CIC_MODES)
     parser.add_argument("--cic-compensation", choices=("off", "on"))
     parser.add_argument("--wideband-rx", choices=("off", "on"))
+    parser.add_argument("--pps-health", action="store_true", help="read PPS source counters")
+    parser.add_argument("--time-source", choices=PPS_SOURCES,
+                        help="select a UHD time source on this open device before reading PPS")
+    parser.add_argument("--pps-auto", choices=("on", "off"), help="change board-wide PPS arbitration")
+    parser.add_argument("--adc-telemetry", action="store_true", help="snapshot raw ADC telemetry")
+    parser.add_argument("--adc-monitor", choices=("on", "off", "clear"),
+                        help="control the selected radio's ADC monitor before snapshotting")
+    parser.add_argument("--gnss-clock-intervals", type=int, help="estimate clock error across consecutive PPS intervals")
+    parser.add_argument("--gnss-clock-timeout", type=float, default=60)
+    parser.add_argument("--pps-edge-bound-ns", type=float, help="known per-edge timing uncertainty in ns")
     args = parser.parse_args()
     if args.wideband_rx is not None and not args.expect_build_id:
         parser.error("--wideband-rx requires --expect-build-id")
@@ -157,6 +253,25 @@ def main():
         parser.error("--cic-compensation requires --expect-build-id")
     if args.tx_output_mode is not None and not args.expect_build_id:
         parser.error("--tx-output-mode requires --expect-build-id")
+    if args.gnss_clock_intervals is not None:
+        if args.gnss_clock_intervals < 2 or not args.expect_build_id:
+            parser.error("GNSS clock measurement requires at least two intervals and --expect-build-id")
+        if not math.isfinite(args.gnss_clock_timeout) or args.gnss_clock_timeout <= 0:
+            parser.error("--gnss-clock-timeout must be finite and positive")
+        if not 0 <= (args.pps_edge_bound_ns if args.pps_edge_bound_ns is not None else -1) < 1e9:
+            parser.error("supply a known --pps-edge-bound-ns in [0, 1e9)")
+    if args.adc_monitor is not None and not args.adc_telemetry:
+        parser.error("--adc-monitor requires --adc-telemetry")
+    if args.adc_telemetry and not args.expect_build_id:
+        parser.error("--adc-telemetry requires --expect-build-id")
+    if args.pps_auto is not None and (
+        not args.pps_health or not args.expect_build_id or args.channel != 0
+    ):
+        parser.error("--pps-auto requires --pps-health, --expect-build-id and radio 0")
+    if args.pps_auto == "on" and args.time_source is not None:
+        parser.error("Select either automatic PPS or a manual time source")
+    if args.time_source is not None and (not args.pps_health or not args.expect_build_id):
+        parser.error("--time-source requires --pps-health and --expect-build-id")
     if args.rx_pattern is not None and not args.expect_build_id:
         parser.error("--rx-pattern requires --expect-build-id")
     if args.rx_cic_mode is not None and not args.expect_build_id:
@@ -213,6 +328,28 @@ def main():
         )
     if args.wideband_rx is not None:
         identity["wideband_rx"] = set_wideband_rx(registers, identity, args.wideband_rx == "on")
+    if args.pps_auto is not None:
+        set_pps_auto(registers, identity, args.pps_auto == "on")
+    if args.pps_health:
+        if args.time_source is not None:
+            if not int(identity["capabilities"], 16) & PPS_HEALTH_CAPABILITY:
+                raise SystemExit("Image does not advertise PPS health")
+            radio.set_time_source(args.time_source)
+        health = read_pps_health(registers, identity)
+        if args.time_source is not None and health["active_source"] != args.time_source:
+            raise SystemExit("Active PPS source does not match the requested source")
+        identity["pps_health"] = health
+        if int(identity["capabilities"], 16) & PPS_AUTO_CAPABILITY:
+            identity["pps_auto"] = read_pps_auto(registers)
+    if args.adc_telemetry:
+        identity["adc_telemetry"] = read_adc_snapshot(registers, identity, args.adc_monitor)
+    if args.gnss_clock_intervals is not None:
+        if not int(identity["capabilities"], 16) & REFERENCE_CLOCK_CAPABILITY:
+            raise SystemExit("Image does not advertise GNSS reference clock counts")
+        identity["gnss_clock"] = measure_device_clocks(
+            registers, radio.get_master_clock_rate(), args.gnss_clock_intervals,
+            args.gnss_clock_timeout, args.pps_edge_bound_ns,
+        )
     print(json.dumps({**identity, "device_serial": args.serial, "device_channel": args.channel,
                       "selected_fpga": selected_image, "uhd_version": uhd.__version__}, indent=2))
 

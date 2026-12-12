@@ -28,6 +28,11 @@ module radio_legacy
     parameter B210_TX_OUTPUT = 0,
     parameter B210_CIC_COMPENSATION = 0,
     parameter B210_WIDEBAND_RX = 0,
+    parameter B210_PPS_HEALTH = 0,
+    parameter B210_PPS_AUTO = 0,
+    parameter B210_PPS_AUTO_OWNER = 0,
+    parameter B210_ADC_MONITOR = 0,
+    parameter B210_REFERENCE_CLOCK = 0,
     parameter [63:0] B210_BUILD_ID = 0,
     parameter DEVICE = "SPARTAN6"
   )
@@ -36,6 +41,9 @@ module radio_legacy
    input [31:0] fe_gpio_in, output [31:0] fe_gpio_out, output [31:0] fe_gpio_ddr,
    input [9:0] fp_gpio_in, output [9:0] fp_gpio_out, output [9:0] fp_gpio_ddr,
    input pps, input time_sync,
+   input [1:0] pps_active_source, input [383:0] pps_health_words,
+   input [63:0] reference_period_word, input reference_healthy,
+   input [2:0] pps_auto_status, output pps_auto_request,
    input bus_clk, input bus_rst,
    input [63:0]  tx_tdata, input tx_tlast, input tx_tvalid, output tx_tready,
    output [63:0] rx_tdata, output rx_tlast, output rx_tvalid, input rx_tready,
@@ -225,6 +233,15 @@ generate
         (.clk(radio_clk), .rst(radio_rst), .strobe(set_stb_user), .addr(set_addr_user), .in(set_data_user),
          .out(user_reg_1_value), .changed());
 
+      if (B210_PPS_AUTO && B210_PPS_AUTO_OWNER) begin : gen_pps_auto_owner
+         setting_reg #(.my_addr(8'd9), .width(1)) auto_enable
+           (.clk(radio_clk), .rst(radio_rst),
+            .strobe(set_stb_user && set_data_user <= 1), .addr(set_addr_user),
+            .in(set_data_user), .out(pps_auto_request), .changed());
+      end else begin : gen_no_pps_auto_owner
+         assign pps_auto_request = 0;
+      end
+
       wire [63:0] extension_readback;
       wire [2:0] rx_pattern_mode;
       if (B210_EXTENSION && B210_RX_PATTERN) begin : gen_rx_pattern
@@ -331,10 +348,26 @@ generate
                                    .RX_CORDIC(B210_RX_CORDIC), .RX_PRESCALE(B210_RX_PRESCALE),
                                    .RX_OUTPUT(B210_RX_OUTPUT), .TX_OUTPUT(B210_TX_OUTPUT),
                                    .CIC_COMPENSATION(B210_CIC_COMPENSATION),
-                                   .WIDEBAND_RX(B210_WIDEBAND_RX)) identity
+                                   .WIDEBAND_RX(B210_WIDEBAND_RX),
+                                   .PPS_HEALTH(B210_PPS_HEALTH), .PPS_AUTO(B210_PPS_AUTO),
+                                   .ADC_MONITOR(B210_ADC_MONITOR), .REFERENCE_CLOCK(B210_REFERENCE_CLOCK)) identity
            (.slot(rb_addr_user), .value(extension_readback));
       end else begin : gen_no_extension
          assign extension_readback = 0;
+      end
+
+      wire [63:0] adc_status, adc_clips, adc_peaks;
+      if (B210_ADC_MONITOR && B210_EXTENSION) begin : gen_adc_monitor
+         b210_adc_monitor monitor
+           (.clk(radio_clk), .rst(radio_rst),
+            .sample_i(rx[31:20]), .sample_q(rx[15:4]),
+            .configure(set_stb_user && set_addr_user == 8'd26),
+            .command(set_data_user), .status(adc_status),
+            .clips(adc_clips), .peaks(adc_peaks));
+      end else begin : gen_no_adc_monitor
+         assign adc_status = 0;
+         assign adc_clips = 0;
+         assign adc_peaks = 0;
       end
 
       reg [63:0] user_readback;
@@ -343,9 +376,23 @@ generate
          case(rb_addr_user)
             8'd0 : user_readback <= {user_reg_1_value, user_reg_0_value};
             8'd4 : user_readback <= {61'd0, rx_pattern_mode};
+            8'd5 : user_readback <= B210_PPS_HEALTH ? {62'd0, pps_active_source} : 64'd0;
+            8'd6 : user_readback <= B210_PPS_HEALTH ? pps_health_words[0 +: 64] : 64'd0;
+            8'd7 : user_readback <= B210_PPS_HEALTH ? pps_health_words[64 +: 64] : 64'd0;
+            8'd8 : user_readback <= B210_PPS_HEALTH ? pps_health_words[128 +: 64] : 64'd0;
+            8'd9 : user_readback <= B210_PPS_HEALTH ? pps_health_words[192 +: 64] : 64'd0;
+            8'd10 : user_readback <= B210_PPS_HEALTH ? pps_health_words[256 +: 64] : 64'd0;
+            8'd11 : user_readback <= B210_PPS_HEALTH ? pps_health_words[320 +: 64] : 64'd0;
+            8'd12 : user_readback <= B210_PPS_AUTO ? {61'd0, pps_auto_status} : 64'd0;
+            8'd13 : user_readback <= adc_status;
+            8'd14 : user_readback <= adc_clips;
+            8'd15 : user_readback <= adc_peaks;
             8'd16 : user_readback <= {63'd0, rx_cic_round};
             8'd17 : user_readback <= {63'd0, tx_cic_round};
             8'd18 : user_readback <= {63'd0, rx_cordic_round};
+            8'd19 : user_readback <= B210_REFERENCE_CLOCK ? reference_period_word : 64'd0;
+            8'd20 : user_readback <= B210_REFERENCE_CLOCK ?
+                {reference_period_word[63:32], 31'd0, reference_healthy} : 64'd0;
             8'd21 : user_readback <= {63'd0, rx_prescale_round};
             8'd22 : user_readback <= {63'd0, rx_output_round};
             8'd23 : user_readback <= {63'd0, tx_output_round};
@@ -365,6 +412,7 @@ generate
       assign rx_cordic_round = 1'b0;
       assign rx_prescale_round = 1'b0;
       assign rx_output_round = 1'b0;
+      assign pps_auto_request = 0;
       assign rx_fe = rx_pattern_input;
    end
 endgenerate

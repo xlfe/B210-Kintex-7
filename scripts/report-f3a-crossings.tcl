@@ -1,7 +1,10 @@
 # Audit the bus/radio crossing constraints on a routed checkpoint.
-if {$argc != 1} {
-    error "Usage: vivado -mode batch -source report-f3a-crossings.tcl -tclargs routed.dcp"
+if {$argc != 1 && ($argc != 2 || [lindex $argv 1] ne "reference")} {
+    error "Usage: vivado -mode batch -source report-f3a-crossings.tcl -tclargs routed.dcp ?reference?"
 }
+set reference [expr {$argc == 2}]
+set expected_constraints [expr {20 + 2 * $reference}]
+set expected_paths [expr {66 + 5 * $reference}]
 open_checkpoint [lindex $argv 0]
 set bus [get_clocks CLK_OUT2_100_gpif_b200_clk_gen]
 set radios [get_clocks {codec_data_clk_p rx_clk_mimo_bufr}]
@@ -14,14 +17,14 @@ report_bus_skew -file bus-skew.rpt
 set coverage_file [open exception-coverage.rpt r]
 set coverage [read $coverage_file]
 close $coverage_file
-if {[regexp -all -line {^[[:space:]]*[0-9]+[[:space:]]+Max Delay Datapath Only} $coverage] != 20} {
-    error "Expected 20 covered FIFO max-delay exceptions"
+if {[regexp -all -line {^[[:space:]]*[0-9]+[[:space:]]+Max Delay Datapath Only} $coverage] != $expected_constraints} {
+    error "Expected $expected_constraints covered FIFO max-delay exceptions"
 }
 set skew_file [open bus-skew.rpt r]
 set skew [read $skew_file]
 close $skew_file
-if {[regexp -all {Slack \(MET\)} $skew] != 20 || [string match {*Slack (VIOLATED)*} $skew]} {
-    error "Expected all 20 FIFO bus-skew checks to pass"
+if {[regexp -all {Slack \(MET\)} $skew] != $expected_constraints || [string match {*Slack (VIOLATED)*} $skew]} {
+    error "Expected all $expected_constraints FIFO bus-skew checks to pass"
 }
 set ignored_file [open ignored-exceptions.rpt r]
 set ignored [read $ignored_file]
@@ -35,8 +38,8 @@ foreach radio $radios {
     foreach pair [list [list $bus $radio] [list $radio $bus]] {
         lassign $pair from to
         set paths [get_timing_paths -from $from -to $to -delay_type max -max_paths 1000 -nworst 1]
-        if {[llength $paths] != 66} {
-            error "Expected 66 active Gray-pointer endpoints from $from to $to, got [llength $paths]"
+        if {[llength $paths] != $expected_paths} {
+            error "Expected $expected_paths active Gray-pointer endpoints from $from to $to, got [llength $paths]"
         }
         # When no timed paths exist, Vivado may return excluded paths.
         # The report marks those paths with infinite slack.
@@ -45,9 +48,16 @@ foreach radio $radios {
             error "Unexpected timed inter-clock hold path from $from to $to"
         }
         set min_slack 1e6
+        set reference_paths 0
         foreach path $paths {
             set source [get_property STARTPOINT_PIN $path]
             set target [get_property ENDPOINT_PIN $path]
+            if {[string match b200_core/reference_readback/observations/* $target]} {
+                if {![string match b200_core/reference_readback/observations/* $source]} {
+                    error "Reference pointer crosses from an unexpected FIFO: $source"
+                }
+                incr reference_paths
+            }
             set requirement [get_property REQUIREMENT $path]
             set slack [get_property SLACK $path]
             if {![regexp {/src_gray_ff_reg[^/]+/[CQ]$} $source] ||
@@ -61,7 +71,10 @@ foreach radio $radios {
             set min_slack [expr {min($slack, $min_slack)}]
             puts $output [join [list $from $to $source $target $requirement $slack] "\t"]
         }
-        puts "F3A_GRAY_PASS $from -> $to, 66 endpoints, worst slack $min_slack ns"
+        if {$reference_paths != 5 * $reference} {
+            error "Unexpected reference FIFO endpoint count from $from to $to: $reference_paths"
+        }
+        puts "F3A_GRAY_PASS $from -> $to, $expected_paths endpoints, worst slack $min_slack ns"
     }
 }
 close $output

@@ -19,6 +19,7 @@ module b200_core
     parameter R1_DATA_SID = 8'h60,
     parameter DEMUX_SID_MASK = 8'hf0,
     parameter EXTRA_BUFF_SIZE = 0,
+    parameter [15:0] GPS_RX_CLKDIV = 0,
     parameter RADIO_FIFO_SIZE = 11,
     parameter SAMPLE_FIFO_SIZE = 11
 )
@@ -82,6 +83,8 @@ module b200_core
     localparam SR_CORE_READBACK  = 8'd32;
     localparam SR_CORE_GPSDO_ST  = 8'd40;
     localparam SR_CORE_SYNC      = 8'd48;
+    localparam SR_CORE_EXT_LEASE = 8'd56;
+    localparam SR_CORE_EXT_EVENT = 8'd57;
     localparam COMPAT_MAJOR      = 16'h0010;
     localparam COMPAT_MINOR      = 16'h0000;
 
@@ -99,23 +102,26 @@ module b200_core
      * PPS Timing stuff
      ******************************************************************/
 
-    // Generate an internal PPS signal
-    wire int_pps;
-    pps_generator #(.CLK_FREQ(100000000)) pps_gen
-    (.clk(bus_clk), .reset(1'b0), .pps(int_pps));
-
-    // Flop PPS signals into radio clock domain
-    reg [1:0] 	 gpsdo_pps_del, ext_pps_del, int_pps_del;
-    always @(posedge radio_clk) ext_pps_del[1:0] <= {ext_pps_del[0], pps_ext};
-    always @(posedge radio_clk) gpsdo_pps_del[1:0] <= {gpsdo_pps_del[0], pps_int};
-    always @(posedge radio_clk) int_pps_del[1:0] <= {int_pps_del[0], int_pps};
-
-    // PPS mux
-    wire [1:0] pps_select;
-    assign pps =  (pps_select == 2'b00)? gpsdo_pps_del[1] :
-                (pps_select == 2'b01)? ext_pps_del[1] :
-                (pps_select == 2'b10)? int_pps_del[1] :
-                1'b0;
+    wire [1:0] pps_select, active_pps_source;
+    wire [383:0] pps_health_words;
+    wire [63:0] reference_period_word;
+    wire reference_healthy, reference_healthy_radio;
+    wire [63:0] reference_period_radio;
+    b210_reference_pps reference_monitor
+      (.clk(bus_clk), .rst(bus_rst), .gnss_pps(pps_int),
+       .period_word(reference_period_word), .age_word(), .healthy(reference_healthy));
+    b210_reference_readback reference_readback
+      (.bus_clk(bus_clk), .bus_rst(bus_rst), .radio_clk(radio_clk), .radio_rst(radio_rst),
+       .reference_period_word(reference_period_word), .reference_healthy(reference_healthy),
+       .radio_period_word(reference_period_radio), .radio_healthy(reference_healthy_radio));
+    wire auto_pps_enable;
+    wire [2:0] auto_pps_status;
+    b210_pps pps_logic
+      (.bus_clk(bus_clk), .bus_rst(bus_rst), .requested_source(pps_select),
+       .radio_clk(radio_clk), .radio_rst(radio_rst),
+       .gps_pps(pps_int), .external_pps(pps_ext), .selected_pps(pps),
+       .auto_enable(auto_pps_enable), .auto_status(auto_pps_status),
+       .active_source(active_pps_source), .health_words(pps_health_words));
 
     /*******************************************************************
      * Response mux Routing logic
@@ -169,7 +175,7 @@ module b200_core
         .o_tdata({u0i_ctrl_tlast, u0i_ctrl_tdata}), .o_tvalid(u0i_ctrl_tvalid), .o_tready(u0i_ctrl_tready), .occupied()
     );
 
-    cvita_uart #(.SIZE(7)) uart
+    cvita_uart #(.SIZE(7), .FIXED_RX_CLKDIV(GPS_RX_CLKDIV)) uart
     (
         .clk(bus_clk), .rst(bus_rst), .rxd(rxd), .txd(txd),
         .i_tdata(u0i_ctrl_tdata), .i_tlast(u0i_ctrl_tlast), .i_tvalid(u0i_ctrl_tvalid), .i_tready(u0i_ctrl_tready),
@@ -189,7 +195,9 @@ module b200_core
     wire [7:0] gpsdo_st;
     wire [7:0] radio_st;
 
-    wire [1:0] rb_addr;
+    wire [2:0] rb_addr;
+    wire ext_active, ext_valid;
+    wire [31:0] ext_dropped;
     reg [63:0] rb_data;
 
     wire [63:0] l0i_ctrl_tdata; wire l0i_ctrl_tlast, l0i_ctrl_tvalid, l0i_ctrl_tready;
@@ -216,13 +224,13 @@ module b200_core
      (.clk(bus_clk), .rst(bus_rst), .strobe(set_stb), .addr(set_addr), .in(set_data),
       .out(misc_outs), .changed());
 
-    setting_reg #(.my_addr(SR_CORE_READBACK), .awidth(8), .width(2)) sr_rdback
+    setting_reg #(.my_addr(SR_CORE_READBACK), .awidth(8), .width(3)) sr_rdback
      (.clk(bus_clk), .rst(bus_rst), .strobe(set_stb), .addr(set_addr), .in(set_data),
       .out(rb_addr), .changed());
 
     setting_reg #(.my_addr(SR_CORE_GPSDO_ST), .awidth(8), .width(8)) sr_gpsdo_st
-     (.clk(bus_clk), .rst(1'b0/*keep*/), .strobe(set_stb), .addr(set_addr), .in(set_data),
-      .out(gpsdo_st), .changed());
+     (.clk(bus_clk), .rst(GPS_RX_CLKDIV != 0 && bus_rst),
+      .strobe(set_stb), .addr(set_addr), .in(set_data), .out(gpsdo_st), .changed());
 
     setting_reg #(.my_addr(SR_CORE_SYNC), .awidth(8), .width(3)) sr_sync
      (.clk(bus_clk), .rst(bus_rst), .strobe(set_stb), .addr(set_addr), .in(set_data),
@@ -240,10 +248,11 @@ module b200_core
 
     always @*
      case(rb_addr)
-       2'd0 : rb_data <= { 32'hACE0BA5E, COMPAT_MAJOR, COMPAT_MINOR };
-       2'd1 : rb_data <= { 32'b0, spi_readback };
-       2'd2 : rb_data <= { 16'b0, radio_st, gpsdo_st, rb_misc };
-       2'd3 : rb_data <= { 30'h0, lock_state_r };
+       3'd0 : rb_data <= { 32'hACE0BA5E, COMPAT_MAJOR, COMPAT_MINOR };
+       3'd1 : rb_data <= { 32'b0, spi_readback };
+       3'd2 : rb_data <= { 16'b0, radio_st, gpsdo_st, rb_misc };
+       3'd3 : rb_data <= { 30'h0, lock_state_r };
+       3'd4 : rb_data <= { 30'h10cc0000, ext_valid, ext_active, ext_dropped };
        default : rb_data <= 64'd0;
      endcase // case (rb_addr)
 
@@ -262,9 +271,39 @@ module b200_core
       .i3_tdata(64'b0), .i3_tlast(1'b0), .i3_tvalid(1'b0), .i3_tready(),
       .o_tdata(rx_tdata_int), .o_tlast(rx_tlast_int), .o_tvalid(rx_tvalid_int), .o_tready(rx_tready_int));
 
+    wire [63:0] ext_data, merged_rx_data;
+    wire ext_last, ext_ready;
+    wire merged_rx_last, merged_rx_valid, merged_rx_ready;
+    wire ext_lease_write = set_stb && set_addr == SR_CORE_EXT_LEASE;
+    reg [63:0] ext_bus_ticks;
+    always @(posedge bus_clk)
+      if (bus_rst)
+        ext_bus_ticks <= 0;
+      else
+        ext_bus_ticks <= ext_bus_ticks + 1'b1;
+
+    b210_extension_probe #(.LEASE_CYCLES(67108864)) extension_probe
+     (.clk(bus_clk), .reset(bus_rst),
+      .renew(ext_lease_write && set_data == 32'h43305258),
+      .stop(ext_lease_write && set_data == 0),
+      .event_valid(set_stb && set_addr == SR_CORE_EXT_EVENT),
+      .event_timestamp(ext_bus_ticks), .event_payload(set_data),
+      .active(ext_active), .dropped(ext_dropped),
+      .out_data(ext_data), .out_last(ext_last),
+      .out_valid(ext_valid), .out_ready(ext_ready));
+
+    b210_rx_extension_mux extension_rx_mux
+     (.clk(bus_clk), .reset(bus_rst),
+      .stock_data(rx_tdata_int), .stock_last(rx_tlast_int),
+      .stock_valid(rx_tvalid_int), .stock_ready(rx_tready_int),
+      .extension_data(ext_data), .extension_last(ext_last),
+      .extension_valid(ext_valid), .extension_ready(ext_ready),
+      .out_data(merged_rx_data), .out_last(merged_rx_last),
+      .out_valid(merged_rx_valid), .out_ready(merged_rx_ready));
+
     axi_fifo #(.WIDTH(65), .SIZE(EXTRA_BUFF_SIZE)) extra_rx_buff
      (.clk(bus_clk), .reset(bus_rst),.clear(1'b0),
-      .i_tdata({rx_tlast_int, rx_tdata_int}), .i_tvalid(rx_tvalid_int), .i_tready(rx_tready_int),
+      .i_tdata({merged_rx_last, merged_rx_data}), .i_tvalid(merged_rx_valid), .i_tready(merged_rx_ready),
       .o_tdata({rx_tlast, rx_tdata}), .o_tvalid(rx_tvalid), .o_tready(rx_tready));
 
     /*******************************************************************
@@ -314,12 +353,19 @@ module b200_core
       .NEW_HB_DECIM(1),
       .SOURCE_FLOW_CONTROL(0),
       .USER_SETTINGS(1),
-      .B210_EXTENSION(1), .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1), .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1), .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
+      .B210_EXTENSION(1), .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1),
+      .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
+      .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
+      .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1),
+      .B210_PPS_AUTO_OWNER(1),
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_0 (
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx0), .tx(tx0), .pps(pps), .time_sync(time_sync_r),
+      .pps_active_source(active_pps_source), .pps_health_words(pps_health_words),
+      .reference_period_word(reference_period_radio), .reference_healthy(reference_healthy_radio),
+      .pps_auto_status(auto_pps_status), .pps_auto_request(auto_pps_enable),
       .fe_gpio_in(32'h00000000), .fe_gpio_out(fe0_gpio_out32), .fe_gpio_ddr(/* Always assumed to be outputs */),
       .fp_gpio_in(fp_gpio_in), .fp_gpio_out(fp_gpio_out), .fp_gpio_ddr(fp_gpio_ddr),
       .bus_clk(bus_clk), .bus_rst(bus_rst),
@@ -348,12 +394,17 @@ module b200_core
       .NEW_HB_DECIM(1),
       .SOURCE_FLOW_CONTROL(0),
       .USER_SETTINGS(1),
-      .B210_EXTENSION(1), .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1), .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1), .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
+      .B210_EXTENSION(1), .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1),
+      .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
+      .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
+      .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1),
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_1 (
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx1), .tx(tx1), .pps(pps), .time_sync(time_sync_r),
+      .pps_active_source(active_pps_source), .pps_health_words(pps_health_words),
+      .reference_period_word(reference_period_radio), .reference_healthy(reference_healthy_radio),
       .fe_gpio_in(32'h00000000), .fe_gpio_out(fe1_gpio_out32), .fe_gpio_ddr(/* Always assumed to be outputs */),
       .fp_gpio_in(32'h00000000), .fp_gpio_out(), .fp_gpio_ddr(),
       .bus_clk(bus_clk), .bus_rst(bus_rst),
@@ -361,6 +412,7 @@ module b200_core
       .rx_tdata(r1_rx_tdata), .rx_tlast(r1_rx_tlast),  .rx_tvalid(r1_rx_tvalid), .rx_tready(r1_rx_tready),
       .ctrl_tdata(r1_ctrl_tdata), .ctrl_tlast(r1_ctrl_tlast),  .ctrl_tvalid(r1_ctrl_tvalid), .ctrl_tready(r1_ctrl_tready),
       .resp_tdata(r1_resp_tdata), .resp_tlast(r1_resp_tlast),  .resp_tvalid(r1_resp_tvalid), .resp_tready(r1_resp_tready),
+      .pps_auto_status(auto_pps_status), .pps_auto_request(),
       .debug(radio1_debug)
    );
 `else

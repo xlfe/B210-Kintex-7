@@ -11,7 +11,7 @@ set_property -dict {PACKAGE_PIN D9 IOSTANDARD LVCMOS33} [get_ports ref_sel]
 set_property -dict {PACKAGE_PIN D8 IOSTANDARD LVCMOS33} [get_ports pll_lock]
 
 # set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33} [get_ports gps_rxd]
-# set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33} [get_ports gps_txd]
+set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33 PULLTYPE PULLUP} [get_ports gps_txd]
 
 # #### FX3 Lines ##############################################################
 # GPIF Data lines

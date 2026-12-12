@@ -10,15 +10,23 @@ module b210_identity_tb;
   reg rst = 1, valid = 0, last = 0;
   reg [63:0] command = 0;
   reg [63:0] reply_0, reply_1, reply_control;
+  wire auto_owner, auto_nonowner;
+  reg ref_healthy = 1;
+  reg [63:0] ref_period = {32'd7, 32'd100000002};
+  localparam [383:0] PPS_WORDS = {64'd106, 64'd105, 64'd104, 64'd103, 64'd102, 64'd101};
   localparam [63:0] BUILD_ID = 64'h123456789abcdef1;
 
   // Exercise the actual radio readback and settings registers without
   // elaborating the unrelated vendor DSP and transport IP.
   radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_BUILD_ID(BUILD_ID))
-      radio_0(.radio_clk(clk), .radio_rst(rst), .rx(input_0));
+      radio_0(.radio_clk(clk), .radio_rst(rst), .rx(input_0), .pps_auto_request(auto_nonowner));
   radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_BUILD_ID(BUILD_ID),
-                 .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1), .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1))
-      radio_1(.radio_clk(clk), .radio_rst(rst), .rx(input_1));
+                 .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1), .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
+                 .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_PPS_AUTO_OWNER(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1))
+      radio_1(.radio_clk(clk), .radio_rst(rst), .rx(input_1),
+              .pps_active_source(2'd2), .pps_health_words(PPS_WORDS),
+              .reference_period_word(ref_period), .reference_healthy(ref_healthy),
+              .pps_auto_status({2'b10, auto_owner}), .pps_auto_request(auto_owner));
   radio_legacy #(.USER_SETTINGS(0))
       control(.radio_clk(clk), .radio_rst(rst));
 
@@ -46,7 +54,7 @@ module b210_identity_tb;
     write_register(255, slot);
     write_register(32, 7);
     if (reply_0 !== expected || reply_1 !== (slot == 1 ? 64'h4232314b0001000b :
-                      slot == 2 ? 64'd3811 : expected) || reply_control !== 0)
+                      slot == 2 ? 64'd4095 : expected) || reply_control !== 0)
       $fatal(1, "Identity slot %d readback disagreement", slot);
   endtask
 
@@ -157,7 +165,7 @@ module b210_identity_tb;
   endtask
 
   initial begin
-    #10000 $fatal(1, "Control simulation timeout");
+    #25000 $fatal(1, "Control simulation timeout");
   end
 
   initial begin
@@ -202,6 +210,19 @@ module b210_identity_tb;
     read_identity(2, 1);
     read_identity(3, BUILD_ID);
     read_identity(255, 0);
+    write_register(255, 19);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== ref_period || reply_control !== 0)
+      $fatal(1, "Reference period slot readback disagrees");
+    write_register(255, 20);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== {32'd7, 32'd1} || reply_control !== 0)
+      $fatal(1, "Reference status slot readback disagrees");
+    @(negedge clk);
+    ref_healthy = 0;
+    write_register(32, 7);
+    if (reply_1 !== {32'd7, 32'd0})
+      $fatal(1, "Reference health update missing");
     // UHD writes twice to the user settings bus to fill scratch slot 0.
     write_register(253, 0);
     write_register(254, 32'h89abcdef);
@@ -284,6 +305,25 @@ module b210_identity_tb;
     set_output_rounding(0);
     check_output_rounding(0);
     release radio_1.run_rx;
+    for (integer slot = 5; slot <= 11; slot = slot + 1) begin
+      write_register(255, slot);
+      write_register(32, 7);
+      if (reply_0 !== 0 || reply_control !== 0 ||
+          reply_1 !== (slot == 5 ? 64'd2 : PPS_WORDS[(slot-6)*64 +: 64]))
+        $fatal(1, "PPS health slot %0d readback disagreement", slot);
+    end
+    write_register(253, 9);
+    write_register(254, 1);
+    write_register(255, 12);
+    write_register(32, 7);
+    if (reply_1 !== 5 || auto_owner !== 1 || auto_nonowner !== 0)
+      $fatal(1, "Automatic PPS control/readback or ownership");
+    write_register(253, 9);
+    write_register(254, 2);
+    if (auto_owner !== 1) $fatal(1, "Invalid automatic PPS write");
+    write_register(253, 9);
+    write_register(254, 0);
+    if (auto_owner !== 0) $fatal(1, "Manual PPS mode could not be restored");
     check_mode(0);
     if (radio_1.rx_fe !== input_1) $fatal(1, "Reset bypass");
     set_pattern(1);
@@ -304,6 +344,28 @@ module b210_identity_tb;
     force radio_1.loopback = 1'b1;
     #1;
     if (radio_1.rx_fe !== 32'h4567890a) $fatal(1, "Legacy loopback bypass");
+    // Enable telemetry while the legacy transmit loopback is active.
+    // Only the raw converter input is counted.
+    input_1 = 32'h80007ff0;
+    write_register(253, 26);
+    write_register(254, 1);
+    repeat (4) @(negedge clk);
+    if (radio_1.rx_fe !== 32'h4567890a || radio_0.rx_fe !== input_0)
+      $fatal(1, "ADC telemetry changed the sample path");
+    write_register(253, 26);
+    write_register(254, 3);
+    write_register(255, 13);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_control !== 0 || reply_1 !== 64'h10000000f)
+      $fatal(1, "ADC monitor status or radio isolation");
+    write_register(255, 14);
+    write_register(32, 7);
+    if (!reply_1[31:0] || reply_1[31:0] !== reply_1[63:32])
+      $fatal(1, "Signed rails were not counted on both lanes");
+    write_register(255, 15);
+    write_register(32, 7);
+    if (reply_1[23:0] !== 24'h7ff800 || !reply_1[63:32])
+      $fatal(1, "Expected raw ADC magnitudes before the loopback mux");
     load_pattern(3);
     repeat (2) begin
       expect_sample(32'h40000000);

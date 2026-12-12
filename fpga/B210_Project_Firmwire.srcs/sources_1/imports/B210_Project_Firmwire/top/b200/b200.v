@@ -81,7 +81,7 @@ module b200 (
    // GPS
    // input 	 gps_lock,
    // output 	 gps_rxd,
-   // input 	 gps_txd, // FPGA has pullup for unpopulated GPS
+   input 	 gps_txd, // Receive-only GNSS UART
    // input 	 gps_txd_nmea, // FPGA has pullup for unpopulated GPS
 
    // LEDS
@@ -205,18 +205,6 @@ module b200 (
     reset_sync radio_sync(.clk(radio_clk), .reset_in(!clocks_ready), .reset_out(radio_rst));
 
 
-    ///////////////////////////////////////////////////////////////////////
-    // PPS Switch 1.GPS_PPS 2.EXT_PPS
-    ///////////////////////////////////////////////////////////////////////
-   wire pps_ext_int;   
-   pps_switch u_pps_switch (
-        .clk      (gpif_clk),
-        .rst_n    (!gpif_rst),
-        .gps_pps  (PPS_IN_INT),
-        .ext_pps  (PPS_IN_EXT),
-        .pps_out  (pps_ext_int)
-    );
-
    ///////////////////////////////////////////////////////////////////////
    // I/O
    ///////////////////////////////////////////////////////////////////////
@@ -323,7 +311,12 @@ module b200 (
    ///////////////////////////////////////////////////////////////////////
    wire [9:0] fp_gpio_in, fp_gpio_out, fp_gpio_ddr;
 
-   b200_core #(.EXTRA_BUFF_SIZE(12)) b200_core
+   // The 100 MHz bus clock requires 2604 clocks/bit at 38,400 baud.
+   wire gps_rxd_sync;
+   synchronizer #(.INITIAL_VAL(1'b1)) gps_uart_input_sync
+     (.clk(bus_clk), .rst(bus_rst), .in(gps_txd), .out(gps_rxd_sync));
+
+   b200_core #(.EXTRA_BUFF_SIZE(12), .GPS_RX_CLKDIV(16'd2604)) b200_core
    (
       .bus_clk(bus_clk), .bus_rst(bus_rst),
       .tx_tdata(tx_tdata), .tx_tlast(tx_tlast), .tx_tvalid(tx_tvalid), .tx_tready(tx_tready),
@@ -337,8 +330,8 @@ module b200 (
       .fe0_gpio_out(radio0_gpio), .fe1_gpio_out(radio1_gpio),
       .fp_gpio_in(fp_gpio_in), .fp_gpio_out(fp_gpio_out), .fp_gpio_ddr(fp_gpio_ddr),
    
-      .pps_int(pps_ext_int), .pps_ext(pps_ext_int),
-      // .rxd(gps_txd), .txd(gps_rxd),
+      .pps_int(PPS_IN_INT), .pps_ext(PPS_IN_EXT),
+      .rxd(gps_rxd_sync), .txd(),
       .pps(LED_CLK_R),
       .sclk(sclk), .sen(sen), .mosi(mosi), .miso(miso),
       .rb_misc({31'b0, pll_lock}), .misc_outs(misc_outs),

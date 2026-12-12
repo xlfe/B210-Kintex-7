@@ -11,7 +11,8 @@
 
 module cvita_uart
 #(
-    parameter SIZE = 0
+    parameter SIZE = 0,
+    parameter [15:0] FIXED_RX_CLKDIV = 0
 )
 (
     //clocking interface
@@ -56,7 +57,7 @@ module cvita_uart
     (
         .clk(clk), .rst(rst | ~rxd_enable),
         .fifo_out(rx_char), .fifo_read(fifo_read), .fifo_level(), .fifo_empty(fifo_empty),
-        .clkdiv(clkdiv), .rx(rxd)
+        .clkdiv(FIXED_RX_CLKDIV == 0 ? clkdiv : FIXED_RX_CLKDIV), .rx(rxd)
     );
 
     //packet generation - holds rx character

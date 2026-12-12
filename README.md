@@ -63,6 +63,35 @@ Evidence: [DSP fixes](docs/evidence/2-dsp-fixes.md). Design notes:
 [D3](docs/SDR-D3-cic-compensation.md),
 [D4](docs/SDR-D4-wideband-rx.md).
 
+### 3. GNSS, PPS, ADC monitoring, extension transport and clock correction
+
+- **GNSS in the FPGA.** The on-board GNSS module's UART feeds UHD's GPS
+  sensors, so position, time and lock status appear in stock UHD.
+- **PPS sources.** GNSS, external (MMCX), internal and none follow the
+  UHD time-source setting, with source health, loss and recovery
+  reported.
+- **Automatic PPS selection.** An opt-in automatic mode chooses GNSS
+  only while its period and age are healthy. Manual stays the default.
+- **ADC overload monitoring.** Passive per-channel peak and clipping
+  counters on the raw ADC samples, readable while setting gain.
+- **C0 extension transport.** A separate stream (ID `0xC0`) after the
+  stock RX streams carries new FPGA data products to the host without
+  disturbing stock streaming. The host side is the UHD fork in this
+  release.
+- **GNSS clock measurement and correction.** The FPGA measures the
+  board clock against GNSS PPS in parts per billion, and opt-in host
+  tuning corrects RX and TX frequency from it, falling back to nominal
+  when the reference is unhealthy.
+
+Evidence: [GNSS, PPS, ADC, C0 and clock](docs/evidence/3-gnss-adc-c0-clock.md).
+Design notes: [F4a](docs/SDR-F4a-gnss-uart.md),
+[F4b](docs/SDR-F4b-pps-sources.md),
+[F4c](docs/SDR-F4c-automatic-pps.md),
+[F5](docs/SDR-F5-adc-telemetry.md),
+[C0](docs/SDR-C0-extension-transport.md),
+[C1a](docs/SDR-C1a-gnss-clock.md),
+[C1b](docs/SDR-C1b-frequency-correction.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>

@@ -175,3 +175,182 @@ def test_cic_pairs_use_one_device_and_stop_between_modes(tmp_path):
         assert sidecar["fpga_sha256"] == "same"
         assert sidecar["sample_count"] == 64
     assert actions == expected
+
+
+@pytest.mark.parametrize("adc_enabled", [False, True])
+def test_capture_adc_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, adc_enabled):
+    def recv(buffer, metadata, timeout):
+        metadata.error_code = "none"
+        metadata.has_time_spec = True
+        metadata.time_spec = SimpleNamespace(to_ticks=lambda rate: 0)
+        buffer[0, :] = amplitude + 0j
+        return buffer.shape[1]
+
+    radio = Mock()
+    radio.set_rx_freq.return_value = SimpleNamespace(actual_rf_freq=101e6, actual_dsp_freq=1e6)
+    radio.get_rx_freq.return_value = 100e6
+    radio.get_rx_rate.return_value = 56e6
+    radio.get_rx_gain.return_value = 20
+    radio.get_rx_bandwidth.return_value = 56e6
+    radio.get_clock_source.return_value = "internal"
+    radio.get_master_clock_rate.return_value = 56e6
+    radio.get_rx_antenna.return_value = "RX2"
+    radio.get_rx_stream.return_value.recv.side_effect = recv
+    types = stream_types()
+    types.TuneRequest = Mock()
+    uhd = SimpleNamespace(
+        types=types, __version__="simulated",
+        usrp=SimpleNamespace(MultiUSRP=Mock(return_value=radio), StreamArgs=Mock()),
+    )
+    monkeypatch.setitem(sys.modules, "uhd", uhd)
+    adc = radio.get_user_settings_iface.return_value
+    operations = []
+    adc.poke32.side_effect = lambda addr, value: operations.append(("adc", addr, value))
+    radio.get_rx_stream.return_value.issue_stream_cmd.side_effect = (
+        lambda command: operations.append(("stream", command.mode))
+    )
+    paths = []
+    for name, amplitude in (("baseline", 0.25), ("candidate", 0.125)):
+        image = tmp_path / f"{name}.bin"
+        image.write_text(name)
+        output = tmp_path / name
+        adc_args = []
+        suffix = ""
+        if adc_enabled:
+            generation = (1 << 32) | 2
+            adc.peek64.side_effect = [0x4232314B00010004, 31, 1,
+                                      0, 0, 1, 0, 0, generation,
+                                      0, (1030 << 32) | 0x200400, generation]
+            adc_args = ["--expect-adc-build-id", "0000000000000001"]
+            suffix = ",enable_user_regs"
+        operations.clear()
+        monkeypatch.setattr(sys, "argv", [
+            "capture_iq.py", str(output), "--fpga", str(image), "--serial", "test-serial",
+            "--stimulus-id", "test-tone", "--samples", "1024", "--rate", "56000000",
+            "--frequency", "100000000", "--lo-offset", "1000000", "--gain", "20",
+            "--bandwidth", "56000000", "--dc-tracking", "off", *adc_args,
+        ])
+        main()
+        uhd.usrp.MultiUSRP.assert_called_with(f"type=b200,serial=test-serial,fpga={image}{suffix}")
+        if adc_enabled:
+            assert operations == [
+                ("adc", 104, 0), ("adc", 104, 2), ("adc", 104, 1), ("stream", "start"),
+                ("stream", "stop"), ("adc", 104, 0), ("adc", 104, 3),
+            ]
+            telemetry = json.loads((output / "capture.json").read_text())["adc_telemetry"]
+            assert telemetry["samples"] == 1030
+            assert telemetry["i"]["peak"] == 1024
+            assert telemetry["q"]["peak"] == 512
+            assert telemetry["disable_confirmed_monotonic_ns"] >= telemetry["enable_requested_monotonic_ns"]
+        else:
+            assert operations == [("stream", "start"), ("stream", "stop")]
+        paths.extend([output / "capture.iq", output / "capture.json"])
+
+    types.TuneRequest.assert_called_with(100e6, 1e6)
+    radio.set_rx_dc_offset.assert_called_with(enb=False, chan=0)
+    result = compare_dc(paths, 0)
+    assert result["magnitude_reduction_percent"] == 50
+    assert result["baseline_metadata"]["actual_rf_frequency_hz"] == 101e6
+    assert result["baseline_metadata"]["fpga_sha256"] != result["candidate_metadata"]["fpga_sha256"]
+
+
+@pytest.mark.parametrize(("wideband", "adc"), [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("healthy", [True, False])
+def test_capture_uses_fresh_clock_measurement(tmp_path, monkeypatch, healthy, wideband, adc):
+    radio = Mock()
+    radio.get_master_clock_rate.return_value = 56e6
+    radio.get_rx_rate.return_value = 56e6
+    radio.get_rx_freq.return_value = 100e6
+    radio.get_rx_gain.return_value = 20
+    radio.get_rx_bandwidth.return_value = 40e6
+    radio.get_clock_source.return_value = "internal"
+    radio.get_rx_antenna.return_value = "RX2"
+    radio.set_rx_freq.return_value = SimpleNamespace(actual_rf_freq=101e6, actual_dsp_freq=1e6)
+    registers = radio.get_user_settings_iface.return_value
+    snapshot = (1 << 32) | 2
+    states = iter([0, 0, 1, 0, 0, snapshot, snapshot])
+    values = {
+        8: 0x4232314B0001000D if wideband else 0x4232314B00010008,
+        16: 257 | (8192 if wideband else 0) | (16 if adc else 0),
+        24: 1,
+        200: 3,
+        112: 0,
+        120: (1030 << 32) | 0x200400,
+    }
+    registers.peek64.side_effect = lambda address: next(states) if address == 104 else values[address]
+    observation = {
+        "status": "ok" if healthy else "unavailable",
+        "estimates": {
+            "reference": {"frequency_error_ppb": 1000},
+            "radio": {"frequency_error_ppb": 2000, "nominal_hz": 56e6},
+        } if healthy else None,
+    }
+
+    def measure(interface, nominal_hz, intervals, timeout, edge_bound):
+        assert (interface, nominal_hz, intervals, timeout, edge_bound) == (
+            registers, 56e6, 2, 10, 20,
+        )
+        radio.set_clock_source.assert_called_once_with("internal")
+        radio.set_rx_rate.assert_called_once_with(56e6, 0)
+        radio.set_rx_freq.assert_not_called()
+        return observation
+
+    ticks = Mock(return_value=0)
+
+    def recv(buffer, metadata, timeout):
+        metadata.error_code = "none"
+        metadata.has_time_spec = True
+        metadata.time_spec = SimpleNamespace(to_ticks=ticks)
+        buffer[0, :] = 0.25
+        return buffer.shape[1]
+
+    radio.get_rx_stream.return_value.recv.side_effect = recv
+    types = stream_types()
+    types.TuneRequest = Mock(side_effect=lambda *args: SimpleNamespace(args=args))
+    types.TuneRequestPolicy = SimpleNamespace(manual="manual", none="none")
+    uhd = SimpleNamespace(
+        types=types, __version__="simulated",
+        usrp=SimpleNamespace(MultiUSRP=Mock(return_value=radio), StreamArgs=Mock()),
+    )
+    monkeypatch.setitem(sys.modules, "uhd", uhd)
+    monkeypatch.setattr("capture_iq.measure_device_clocks", measure)
+    image = tmp_path / "image.bin"
+    image.write_bytes(b"test")
+    output = tmp_path / "capture"
+    profile_args = ["--wideband-rx", "on", "--expect-build-id", "0000000000000001"] if wideband else []
+    adc_args = ["--expect-adc-build-id", "0000000000000001"] if adc else []
+    monkeypatch.setattr(sys, "argv", [
+        "capture_iq.py", str(output), "--fpga", str(image), "--serial", "test-serial",
+        "--stimulus-id", "test-tone", "--samples", "16", "--rate", "56000000",
+        "--frequency", "100000000", "--lo-offset", "1000000", "--gain", "20",
+        "--bandwidth", "40000000", "--clock-correction-build-id", "0000000000000001",
+        "--clock-correction-intervals", "2", "--clock-correction-timeout", "10",
+        "--pps-edge-bound-ns", "20", *profile_args, *adc_args,
+    ])
+    main()
+    device_args = f"type=b200,serial=test-serial,fpga={image},enable_user_regs"
+    if wideband:
+        device_args += ",master_clock_rate=56000000"
+    uhd.usrp.MultiUSRP.assert_called_once_with(device_args)
+    metadata = json.loads((output / "capture.json").read_text())
+    if wideband:
+        assert metadata["wideband_rx"]["active"] is True
+    if adc:
+        assert metadata["adc_telemetry"]["samples"] == 1030
+        assert metadata["adc_telemetry"]["i"]["peak"] == 1024
+        assert metadata["adc_telemetry"]["q"]["peak"] == 512
+    recorded = metadata["clock_correction"]
+    assert recorded["measurement"] == observation
+    assert recorded["tuning"]["correction_applied"] is healthy
+    assert metadata["sample_rate_hz"] == 56e6
+    ticks.assert_called_with(56e6)
+    if healthy:
+        rf, dsp = [call.args[0] for call in radio.set_rx_freq.call_args_list]
+        assert (rf.rf_freq_policy, rf.dsp_freq_policy) == ("manual", "none")
+        assert (dsp.rf_freq_policy, dsp.dsp_freq_policy) == ("none", "manual")
+        assert rf.rf_freq == pytest.approx(101e6 / 1.000001)
+        assert dsp.dsp_freq == pytest.approx((101e6 * 1.000001 - 100e6) / 1.000002)
+        assert recorded["tuning"]["estimated_sample_rate_hz"] == pytest.approx(56_000_112)
+    else:
+        types.TuneRequest.assert_called_once_with(100e6, 1e6)
+        assert recorded["tuning"]["estimated_sample_rate_hz"] is None
