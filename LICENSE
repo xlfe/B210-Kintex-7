@@ -1,3 +1,29 @@
+B210-Kintex7-SWAAR
+==================
+
+This repository builds on OpenSourceSDRLab's original release for the
+B210 Kintex-7 (their repository state at commit 91db519, "Quick Start
+Guide: add the UHD port mapping table", with FPGA image V2.0). It
+keeps their schematic, mechanical files, documentation and FPGA
+project, and adds fixes and features on top of them.
+
+- Files created by OpenSourceSDRLab remain under the Apache License
+  2.0 below. NOTICE.md lists them.
+- The FPGA design is derived from the Ettus Research USRP FPGA code
+  and remains under the GNU LGPL v3 or later (fpga/LICENSE.md).
+  Changes to those files in this repository are under the same
+  licence.
+- New files added in this repository are under the GNU LGPL v3 or
+  later unless the file states otherwise.
+- Xilinx/AMD IP configuration files remain under Xilinx/AMD terms.
+
+This repository is not affiliated with or supported by
+OpenSourceSDRLab.
+
+The Apache License 2.0, as distributed by OpenSourceSDRLab, follows.
+
+------------------------------------------------------------------------
+
 
                                  Apache License
                            Version 2.0, January 2004

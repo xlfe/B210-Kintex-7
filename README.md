@@ -1,8 +1,8 @@
-<p><a href="https://www.opensourcesdrlab.com"><img src="images/OpenSourceSDRLab-banner.jpg" alt="OpenSourceSDRLab" width="100%"></a></p>
+# B210-Kintex7-SWAAR
 
-# B210-Kintex-7
+An improved version of the vendor's original release for the **OpenSourceSDRLab B210 Kintex-7**, a USRP B210-compatible software-defined radio that pairs the Analog Devices AD9361 RF transceiver with a Xilinx Kintex-7 FPGA.
 
-Schematic, mechanical files, FPGA source project and FPGA image for the **OpenSourceSDRLab B210 Kintex-7**, a USRP B210-compatible software-defined radio that pairs the Analog Devices AD9361 RF transceiver with a Xilinx Kintex-7 FPGA.
+This fork keeps OpenSourceSDRLab's schematic, mechanical files and FPGA source project, and adds fixes and features on top of their original release. It is not affiliated with or supported by OpenSourceSDRLab.
 
 <p align="center">
   <img src="images/B210-Kintex-7-main.jpg" alt="B210 Kintex-7" width="45%">
@@ -60,13 +60,6 @@ Check a download with `shasum -a 256 -c SHA256SUMS.txt` (macOS / Linux) or `cert
 ## Licence
 
 Files created by OpenSourceSDRLab are released under the [Apache License 2.0](LICENSE). The FPGA design in `fpga/` is derived from the Ettus Research USRP FPGA code in UHD and remains under the GNU LGPL v3 ([fpga/LICENSE.md](fpga/LICENSE.md)); Xilinx IP configuration files remain under Xilinx/AMD terms. See [NOTICE.md](NOTICE.md) for the file-by-file list.
-
-## Support
-
-- Email: support@opensourcesdrlab.com
-- Forum: <https://forum.opensourcesdrlab.com>
-- Discord: <https://discord.gg/nnxY6DkmvT>
-- Blog and user manuals: <https://blog.opensourcesdrlab.com>
 
 ---
 <sub>© 2026 OpenSourceSDRLab. All rights reserved. · <a href="https://www.opensourcesdrlab.com">www.opensourcesdrlab.com</a></sub>
