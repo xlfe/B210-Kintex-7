@@ -19,7 +19,8 @@ module cic_decim
      input strobe_in,
      input strobe_out,
      input [bw-1:0] signal_in,
-     output reg [bw-1:0] signal_out);
+     output reg [bw-1:0] signal_out,
+     input round_enable);
 
    localparam 	     maxbitgain = N * log2_of_max_rate;
    
@@ -70,7 +71,7 @@ module cic_decim
    wire [bw-1:0] signal_out_unreg;
    
    cic_dec_shifter #(bw)
-     cic_dec_shifter(rate,pipeline[N-1],signal_out_unreg);
+     cic_dec_shifter(rate,pipeline[N-1],signal_out_unreg,round_enable);
 
    always @(posedge clock)
      signal_out <= signal_out_unreg;

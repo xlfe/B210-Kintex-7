@@ -19,7 +19,8 @@ module cic_interp
      input strobe_in,
      input strobe_out,
      input [bw-1:0] signal_in,
-     output reg [bw-1:0] signal_out);
+     output reg [bw-1:0] signal_out,
+     input round_enable);
    
    integer 	     i;
    localparam 	     maxbitgain = (N-1)*log2_of_max_rate;
@@ -68,7 +69,7 @@ module cic_interp
 
    wire [bw-1:0] signal_out_unreg;
    cic_int_shifter #(bw)
-     cic_int_shifter(rate,integrator[N-1],signal_out_unreg);
+     cic_int_shifter(rate,integrator[N-1],signal_out_unreg,round_enable);
    
    always @(posedge clock)
      signal_out <= signal_out_unreg;

@@ -13,13 +13,15 @@
 // NOTE   This only works for N=4, max interp rate of 128
 // NOTE   signal "rate" is EQUAL TO the actual rate (no more -1 BS)
 
-module cic_int_shifter(rate,signal_in,signal_out);
+module cic_int_shifter(rate,signal_in,signal_out,round_enable);
    parameter bw = 16;
    parameter maxbitgain = 21;
    
    input [7:0] rate;
    input       wire [bw+maxbitgain-1:0] signal_in;
-   output      reg [bw-1:0] signal_out;
+   output      wire [bw-1:0] signal_out;
+   input       wire round_enable;
+   reg [bw-1:0] vendor_code;
 
    function [4:0] bitgain;
       input [7:0] rate;
@@ -57,33 +59,35 @@ module cic_int_shifter(rate,signal_in,signal_out);
    
    wire [4:0] 	  shift = bitgain(rate);
    
-   // We should be able to do this, but can't ....
-   // assign 	  signal_out = signal_in[shift+bw-1:shift];
-   
+   wire [bw-1:0] saturated;
+   cic_round_saturate #(.bw(bw), .maxbitgain(maxbitgain))
+      rounder(.shift(shift), .signal_in(signal_in), .saturated(saturated));
+   assign signal_out = round_enable ? saturated : vendor_code;
+
    always @*
      case(shift)
-       5'd0  : signal_out = signal_in[0+bw-1:0];
-       5'd3  : signal_out = signal_in[3+bw-1:3];
-       5'd6  : signal_out = signal_in[6+bw-1:6];
-       5'd9  : signal_out = signal_in[9+bw-1:9];
-       5'd12 : signal_out = signal_in[12+bw-1:12];
-       5'd15 : signal_out = signal_in[15+bw-1:15];
-       5'd18 : signal_out = signal_in[18+bw-1:18];
-       5'd21 : signal_out = signal_in[21+bw-1:21];
+       5'd0  : vendor_code = signal_in[0+bw-1:0];
+       5'd3  : vendor_code = signal_in[3+bw-1:3];
+       5'd6  : vendor_code = signal_in[6+bw-1:6];
+       5'd9  : vendor_code = signal_in[9+bw-1:9];
+       5'd12 : vendor_code = signal_in[12+bw-1:12];
+       5'd15 : vendor_code = signal_in[15+bw-1:15];
+       5'd18 : vendor_code = signal_in[18+bw-1:18];
+       5'd21 : vendor_code = signal_in[21+bw-1:21];
        
-       5'd5  : signal_out = signal_in[5+bw-1:5];
-       5'd7  : signal_out = signal_in[7+bw-1:7];
-       5'd8  : signal_out = signal_in[8+bw-1:8];
-       5'd10 : signal_out = signal_in[10+bw-1:10];
-       5'd11 : signal_out = signal_in[11+bw-1:11];
-       5'd13 : signal_out = signal_in[13+bw-1:13];
-       5'd14 : signal_out = signal_in[14+bw-1:14];
-       5'd16 : signal_out = signal_in[16+bw-1:16];
-       5'd17 : signal_out = signal_in[17+bw-1:17];
-       5'd19 : signal_out = signal_in[19+bw-1:19];
-       5'd20 : signal_out = signal_in[20+bw-1:20];
+       5'd5  : vendor_code = signal_in[5+bw-1:5];
+       5'd7  : vendor_code = signal_in[7+bw-1:7];
+       5'd8  : vendor_code = signal_in[8+bw-1:8];
+       5'd10 : vendor_code = signal_in[10+bw-1:10];
+       5'd11 : vendor_code = signal_in[11+bw-1:11];
+       5'd13 : vendor_code = signal_in[13+bw-1:13];
+       5'd14 : vendor_code = signal_in[14+bw-1:14];
+       5'd16 : vendor_code = signal_in[16+bw-1:16];
+       5'd17 : vendor_code = signal_in[17+bw-1:17];
+       5'd19 : vendor_code = signal_in[19+bw-1:19];
+       5'd20 : vendor_code = signal_in[20+bw-1:20];
        
-       default : signal_out = signal_in[21+bw-1:21];
+       default : vendor_code = signal_in[21+bw-1:21];
      endcase // case(shift)
 
 endmodule // cic_int_shifter

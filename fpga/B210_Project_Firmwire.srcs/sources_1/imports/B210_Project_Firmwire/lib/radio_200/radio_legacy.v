@@ -20,11 +20,19 @@ module radio_legacy
     parameter USER_SETTINGS = 0,
     parameter B210_EXTENSION = 0,
     parameter B210_RX_PATTERN = 0,
+    parameter B210_RX_CIC = 0,
+    parameter B210_TX_CIC = 0,
+    parameter B210_RX_CORDIC = 0,
+    parameter B210_RX_PRESCALE = 0,
+    parameter B210_RX_OUTPUT = 0,
+    parameter B210_TX_OUTPUT = 0,
+    parameter B210_CIC_COMPENSATION = 0,
+    parameter B210_WIDEBAND_RX = 0,
     parameter [63:0] B210_BUILD_ID = 0,
     parameter DEVICE = "SPARTAN6"
   )
   (input radio_clk, input radio_rst,
-   input [31:0] rx, output reg [31:0] tx,
+   input [31:0] rx, output wire [31:0] tx,
    input [31:0] fe_gpio_in, output [31:0] fe_gpio_out, output [31:0] fe_gpio_ddr,
    input [9:0] fp_gpio_in, output [9:0] fp_gpio_out, output [9:0] fp_gpio_ddr,
    input pps, input time_sync,
@@ -169,6 +177,10 @@ module radio_legacy
 
    wire [63:0]    rb_data_user;
    wire [31:0] rx_pattern_input;
+   wire tx_output_round;
+   wire cic_compensation_enable, cic_compensation_active;
+   wire wideband_enable, wideband_active;
+   wire rx_cic_round, tx_cic_round, rx_cordic_round, rx_prescale_round, rx_output_round;
    wire [31:0] rx_fe;
 
 generate
@@ -225,8 +237,101 @@ generate
          assign rx_fe = rx_pattern_input;
          assign rx_pattern_mode = 0;
       end
+      if (B210_EXTENSION && B210_RX_CIC) begin : gen_rx_cic
+         reg mode;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             mode <= 1'b0;
+           else if (!run_rx && set_stb_user && set_addr_user == 8'd32 && set_data_user[31:1] == 0)
+             mode <= set_data_user[0];
+         assign rx_cic_round = mode;
+      end else begin : gen_no_rx_cic
+         assign rx_cic_round = 1'b0;
+      end
+      if (B210_EXTENSION && B210_TX_CIC) begin : gen_tx_cic
+         reg mode;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             mode <= 1'b0;
+           else if (!run_tx && set_stb_user && set_addr_user == 8'd34 && set_data_user[31:1] == 0)
+             mode <= set_data_user[0];
+         assign tx_cic_round = mode;
+      end else begin : gen_no_tx_cic
+         assign tx_cic_round = 1'b0;
+      end
+      if (B210_EXTENSION && B210_RX_CORDIC) begin : gen_rx_cordic
+         reg mode;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             mode <= 1'b0;
+           else if (!run_rx && set_stb_user && set_addr_user == 8'd36 && set_data_user[31:1] == 0)
+             mode <= set_data_user[0];
+         assign rx_cordic_round = mode;
+      end else begin : gen_no_rx_cordic
+         assign rx_cordic_round = 1'b0;
+      end
+      if (B210_EXTENSION && B210_RX_PRESCALE) begin : gen_rx_prescale
+         reg mode;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             mode <= 1'b0;
+           else if (!run_rx && set_stb_user && set_addr_user == 8'd42 && set_data_user[31:1] == 0)
+             mode <= set_data_user[0];
+         assign rx_prescale_round = mode;
+      end else begin : gen_no_rx_prescale
+         assign rx_prescale_round = 1'b0;
+      end
+      if (B210_EXTENSION && B210_RX_OUTPUT) begin : gen_rx_output
+         reg mode;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             mode <= 1'b0;
+           else if (!run_rx && set_stb_user && set_addr_user == 8'd44 && set_data_user[31:1] == 0)
+             mode <= set_data_user[0];
+         assign rx_output_round = mode;
+      end else begin : gen_no_rx_output
+         assign rx_output_round = 1'b0;
+      end
+      if (B210_EXTENSION && B210_TX_OUTPUT) begin : gen_tx_output
+         reg mode;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             mode <= 1'b0;
+           else if (!run_tx && set_stb_user && set_addr_user == 8'd46 && set_data_user[31:1] == 0)
+             mode <= set_data_user[0];
+         assign tx_output_round = mode;
+      end else begin : gen_no_tx_output
+         assign tx_output_round = 1'b0;
+      end
+      if (B210_EXTENSION && B210_CIC_COMPENSATION) begin : gen_cic_compensation
+         reg enabled;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             enabled <= 1'b0;
+           else if (!run_rx && set_stb_user && set_addr_user == 8'd48 && set_data_user[31:1] == 0)
+             enabled <= set_data_user[0];
+         assign cic_compensation_enable = enabled;
+      end else begin : gen_no_cic_compensation
+         assign cic_compensation_enable = 1'b0;
+      end
+      if (B210_EXTENSION && B210_WIDEBAND_RX) begin : gen_wideband_rx
+         reg enabled;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             enabled <= 1'b0;
+           else if (!run_rx && set_stb_user && set_addr_user == 8'd50 && set_data_user[31:1] == 0)
+             enabled <= set_data_user[0];
+         assign wideband_enable = enabled;
+      end else begin : gen_no_wideband_rx
+         assign wideband_enable = 1'b0;
+      end
       if (B210_EXTENSION) begin : gen_extension
-         b210_extension_readback #(.BUILD_ID(B210_BUILD_ID), .RX_PATTERN(B210_RX_PATTERN)) identity
+         b210_extension_readback #(.BUILD_ID(B210_BUILD_ID), .RX_PATTERN(B210_RX_PATTERN),
+                                   .RX_CIC(B210_RX_CIC), .TX_CIC(B210_TX_CIC),
+                                   .RX_CORDIC(B210_RX_CORDIC), .RX_PRESCALE(B210_RX_PRESCALE),
+                                   .RX_OUTPUT(B210_RX_OUTPUT), .TX_OUTPUT(B210_TX_OUTPUT),
+                                   .CIC_COMPENSATION(B210_CIC_COMPENSATION),
+                                   .WIDEBAND_RX(B210_WIDEBAND_RX)) identity
            (.slot(rb_addr_user), .value(extension_readback));
       end else begin : gen_no_extension
          assign extension_readback = 0;
@@ -238,12 +343,28 @@ generate
          case(rb_addr_user)
             8'd0 : user_readback <= {user_reg_1_value, user_reg_0_value};
             8'd4 : user_readback <= {61'd0, rx_pattern_mode};
+            8'd16 : user_readback <= {63'd0, rx_cic_round};
+            8'd17 : user_readback <= {63'd0, tx_cic_round};
+            8'd18 : user_readback <= {63'd0, rx_cordic_round};
+            8'd21 : user_readback <= {63'd0, rx_prescale_round};
+            8'd22 : user_readback <= {63'd0, rx_output_round};
+            8'd23 : user_readback <= {63'd0, tx_output_round};
+            8'd24 : user_readback <= {62'd0, cic_compensation_active, cic_compensation_enable};
+            8'd25 : user_readback <= {62'd0, wideband_active, wideband_enable};
             default : user_readback <= extension_readback;
          endcase
       end
 
    end else begin    //for USER_SETTINGS == 1
       assign rb_data_user = 64'd0;
+      assign rx_cic_round = 1'b0;
+      assign tx_cic_round = 1'b0;
+      assign tx_output_round = 1'b0;
+      assign cic_compensation_enable = 1'b0;
+      assign wideband_enable = 1'b0;
+      assign rx_cordic_round = 1'b0;
+      assign rx_prescale_round = 1'b0;
+      assign rx_output_round = 1'b0;
       assign rx_fe = rx_pattern_input;
    end
 endgenerate
@@ -383,10 +504,12 @@ endgenerate
 
    wire [31:0] debug_tx_control;
 
-   always @(posedge radio_clk) begin
-      tx[31:16] <= (run_tx) ? tx_fe_i[23:8] : tx_idle[31:16];
-      tx[15:0]  <= (run_tx) ? tx_fe_q[23:8] : tx_idle[15:0];
-   end
+   b210_tx_dac_output output_i
+     (.clk(radio_clk), .run(run_tx), .rne(tx_output_round),
+      .sample(tx_fe_i), .idle(tx_idle[31:16]), .word_out(tx[31:16]));
+   b210_tx_dac_output output_q
+     (.clk(radio_clk), .run(run_tx), .rne(tx_output_round),
+      .sample(tx_fe_q), .idle(tx_idle[15:0]), .word_out(tx[15:0]));
 
    wire [63:0] tx_tdata_i; wire tx_tlast_i, tx_tvalid_i, tx_tready_i;
 
@@ -420,7 +543,7 @@ endgenerate
       .set_stb(set_stb),.set_addr(set_addr),.set_data(set_data),
       .tx_fe_i(tx_fe_i),.tx_fe_q(tx_fe_q),
       .sample(sample_tx), .run(run_tx), .strobe(strobe_tx),
-      .debug(debug_duc_chain) );
+      .tx_cic_round(tx_cic_round), .debug(debug_duc_chain) );
 
 `ifdef DELETE_FORMAT_CONVERSION
    assign 	     tx_tdata_i = tx_tdata_r;
@@ -472,11 +595,17 @@ endgenerate
    wire [31:0] 	     debug_ddc_chain;
    assign rx_pattern_input = loopback ? tx : rx;
 
-   ddc_chain #(.BASE(SR_RX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_DECIM(NEW_HB_DECIM), .DEVICE(DEVICE)) ddc_chain
+   ddc_chain #(.BASE(SR_RX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_DECIM(NEW_HB_DECIM), .DEVICE(DEVICE),
+              .CIC_COMPENSATION(B210_CIC_COMPENSATION), .WIDEBAND_RX(B210_WIDEBAND_RX)) ddc_chain
      (.clk(radio_clk), .rst(radio_rst), .clr(1'b0),
       .set_stb(set_stb),.set_addr(set_addr),.set_data(set_data),
       .rx_fe_i({rx_fe[31:16],8'd0}),.rx_fe_q({rx_fe[15:0],8'd0}),
-      .sample(sample_rx), .run(run_rx), .strobe(strobe_rx),
+      .sample(sample_rx), .run(run_rx), .rx_cic_round(rx_cic_round),
+      .rx_cordic_round(rx_cordic_round), .rx_prescale_round(rx_prescale_round),
+      .rx_output_round(rx_output_round), .strobe(strobe_rx),
+      .cic_compensation_enable(cic_compensation_enable),
+      .cic_compensation_active(cic_compensation_active),
+      .wideband_enable(wideband_enable), .wideband_active(wideband_active),
       .debug(debug_ddc_chain) );
 
 `ifdef DELETE_FORMAT_CONVERSION
@@ -547,3 +676,19 @@ endgenerate
  assign debug = 0;
 
 endmodule // radio_legacy
+
+// Quantise the full frontend word to the width wired to the AD9361.
+// Keep the original output register, idle word and vendor-mode low bits.
+module b210_tx_dac_output (
+   input wire clk, run, rne,
+   input wire [23:0] sample,
+   input wire [15:0] idle,
+   output reg [15:0] word_out
+);
+   wire [11:0] rounded;
+   cic_round_saturate #(.bw(12), .maxbitgain(12)) reducer
+     (.shift(5'd12), .signal_in(sample), .saturated(rounded));
+
+   always @(posedge clk)
+     word_out <= run ? (rne ? {rounded, 4'b0} : sample[23:8]) : idle;
+endmodule

@@ -126,3 +126,38 @@ def test_sweep_withholds_rejection_below_generator_off_margin(tmp_path):
     assert not unresolved["resolved"]
     assert unresolved["relative_gain_db"] is None
     assert reference["resolved"]
+
+
+def test_cic_pair_statistics_and_mode_provenance(tmp_path):
+    from receiver_measure import measure_cic_pairs
+
+    order = []
+    for pair, modes in enumerate((("vendor", "rne"), ("rne", "vendor"), ("vendor", "rne")), 1):
+        for position, mode in enumerate(modes, 1):
+            directory = f"{pair:03d}-{position}-{mode}"
+            order.append({"pair": pair, "position": position, "mode": mode, "directory": directory})
+            path = tmp_path / directory
+            path.mkdir()
+            i_delta = pair / 32 if mode == "rne" else 0
+            iq, _ = write_capture(
+                path, "capture", [0.25 + i_delta + 0.125j] * 128,
+                rx_cic_pair=pair, rx_cic_position=position, rx_cic_mode=mode,
+                rx_cic_order_seed=210, fpga_sha256="a" * 64, fpga_build_id="1234",
+                uhd_version="mock",
+            )
+            iq.rename(path / "capture.iq")
+    (tmp_path / "capture-order.json").write_text(json.dumps({
+        "pair_count": 3, "seed": 210, "order": order,
+    }))
+    result, inputs = measure_cic_pairs(tmp_path, 0)
+    assert len(inputs) == 13
+    assert result["rne_minus_vendor"]["i_fs"]["mean"] == pytest.approx(0.0625)
+    assert result["rne_minus_vendor"]["i_fs"]["ci95"] == pytest.approx([-0.01512930349, 0.14012930349])
+    assert result["rne_minus_vendor"]["q_fs"]["ci95"] == [0.0, 0.0]
+
+    corrupt = tmp_path / "001-2-rne" / "capture.json"
+    payload = json.loads(corrupt.read_text())
+    payload["fpga_build_id"] = "wrong"
+    corrupt.write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="fpga_build_id"):
+        measure_cic_pairs(tmp_path, 0)

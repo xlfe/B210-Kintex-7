@@ -14,7 +14,9 @@ module ddc_chain
     parameter DSPNO = 0,
     parameter WIDTH = 24,
     parameter NEW_HB_DECIM = 0,
-    parameter DEVICE = "SPARTAN6"
+    parameter DEVICE = "SPARTAN6",
+    parameter CIC_COMPENSATION = 0,
+    parameter WIDEBAND_RX = 0
   )
   (input clk, input rst, input clr,
    input 	     set_stb, input [7:0] set_addr, input [31:0] set_data,
@@ -26,6 +28,11 @@ module ddc_chain
    // To RX control
    output [31:0] sample,
    input 	     run,
+   input             rx_cic_round, rx_cordic_round, rx_prescale_round, rx_output_round,
+   input cic_compensation_enable,
+   output cic_compensation_active,
+   input wideband_enable,
+   output wideband_active,
    output 	     strobe,
    output [31:0]     debug
    );
@@ -62,7 +69,7 @@ module ddc_chain
       .in(set_data),.out(scale_factor),.changed());
 
    setting_reg #(.my_addr(BASE+2), .width(10)) sr_2
-     (.clk(clk),.rst(rst),.strobe(set_stb),.addr(set_addr),
+     (.clk(clk),.rst(rst),.strobe(set_stb && !(run && (cic_compensation_active || wideband_active))),.addr(set_addr),
       .in(set_data),.out({enable_hb1, enable_hb2, cic_decim_rate}),.changed());
 
    setting_reg #(.my_addr(BASE+3), .width(4)) sr_3
@@ -107,9 +114,22 @@ module ddc_chain
 	  .xi(to_cordic_i),. yi(to_cordic_q), .zi(phase[31:32-zwidth]),
 	  .xo(i_cordic),.yo(q_cordic),.zo() );
 
+   function [23:0] reduce_rx_cordic;
+      input [24:0] value;
+      input round_enable;
+      reg [23:0] floor_code;
+      begin
+         floor_code = value[24:1];
+         // With one discarded bit, every fractional input is a tie.
+         // Increment an odd floor unless it is the positive rail.
+         reduce_rx_cordic = floor_code +
+             (round_enable && value[0] && floor_code[0] && floor_code != 24'h7fffff);
+      end
+   endfunction
+
    always @(posedge clk) begin
-      i_cordic_pipe[23:0] <= i_cordic[24:1];
-      q_cordic_pipe[23:0] <= q_cordic[24:1];
+      i_cordic_pipe[23:0] <= reduce_rx_cordic(i_cordic, rx_cordic_round);
+      q_cordic_pipe[23:0] <= reduce_rx_cordic(q_cordic, rx_cordic_round);
    end
 
 
@@ -123,12 +143,12 @@ module ddc_chain
    cic_decim #(.bw(WIDTH))
      decim_i (.clock(clk),.reset(rst),.enable(run),
 	      .rate(cic_decim_rate),.strobe_in(1'b1),.strobe_out(strobe_cic),
-	      .signal_in(i_cordic_pipe),.signal_out(i_cic));
+	      .signal_in(i_cordic_pipe),.signal_out(i_cic),.round_enable(rx_cic_round));
 
    cic_decim #(.bw(WIDTH))
      decim_q (.clock(clk),.reset(rst),.enable(run),
 	      .rate(cic_decim_rate),.strobe_in(1'b1),.strobe_out(strobe_cic),
-	      .signal_in(q_cordic_pipe),.signal_out(q_cic));
+	      .signal_in(q_cordic_pipe),.signal_out(q_cic),.round_enable(rx_cic_round));
 
    //////////////////////////////////////////////////////////////////////////
    //
@@ -147,6 +167,7 @@ module ddc_chain
 	   (.clk(clk),.rst(rst),.strobe(set_stb),.addr(set_addr),
 	    .in(set_data),.out({reload_ld2,reload_we2,reload_ld1,reload_we1,coef_din[17:0]}),.changed(reload_go));
 
+         wire allow_reload = !(run && cic_compensation_active);
 	 // Halfbands
 	 wire 	     nd1, nd2, nd3;
 	 wire 	     rfd1, rfd2, rfd3;
@@ -169,8 +190,8 @@ module ddc_chain
 	   (.clk(clk), // input clk
 	    .sclr(rst), // input sclr
 	    .ce(enable_hb1), // input ce
-	    .coef_ld(reload_go & reload_ld1), // input coef_ld
-	    .coef_we(reload_go & reload_we1), // input coef_we
+	    .coef_ld(reload_go & allow_reload & reload_ld1), // input coef_ld
+	    .coef_we(reload_go & allow_reload & reload_we1), // input coef_we
 	    .coef_din(coef_din), // input [17 : 0] coef_din
 	    .rfd(rfd1), // output rfd
 	    .nd(nd1), // input nd
@@ -186,8 +207,8 @@ module ddc_chain
 	   (.clk(clk), // input clk
 	    .sclr(rst), // input sclr
 	    .ce(enable_hb2), // input ce
-	    .coef_ld(reload_go & reload_ld2), // input coef_ld
-	    .coef_we(reload_go & reload_we2), // input coef_we
+	    .coef_ld(reload_go & allow_reload & reload_ld2), // input coef_ld
+	    .coef_we(reload_go & allow_reload & reload_we2), // input coef_we
 	    .coef_din(coef_din), // input [17 : 0] coef_din
 	    .rfd(rfd2), // output rfd
 	    .nd(nd2), // input nd
@@ -235,23 +256,71 @@ module ddc_chain
 	     end
 	   endcase // case (hb_rate)
 
+         wire [WIDTH-1:0] conditioned_i, conditioned_q;
+         wire conditioned_strobe;
+         if (CIC_COMPENSATION) begin : gen_compensation
+            reg hb1_reloaded = 0, hb2_reloaded = 0;
+            // Synchronous reset does not restore factory coefficients.
+            always @(posedge clk)
+               if (reload_go && allow_reload) begin
+                  if (reload_we1 || reload_ld1)
+                     hb1_reloaded <= 1'b1;
+                  if (reload_we2 || reload_ld2)
+                     hb2_reloaded <= 1'b1;
+               end
+            wire factory_taps = !(enable_hb1 &&
+               (hb1_reloaded || (enable_hb2 && hb2_reloaded)));
+            wire reloading = reload_go &&
+               (reload_we1 || reload_ld1 || reload_we2 || reload_ld2);
+            b210_cic_compensation compensation
+               (.clk(clk), .reset(rst || clr), .run(run),
+                .requested_enable(cic_compensation_enable && factory_taps && !reloading),
+                .cic_rate(cic_decim_rate), .halfband_code({enable_hb1, enable_hb2}),
+                .in_valid(strobe_unscaled), .in_i(i_unscaled), .in_q(q_unscaled),
+                .active(cic_compensation_active), .out_valid(conditioned_strobe),
+                .out_i(conditioned_i), .out_q(conditioned_q));
+         end else begin : gen_no_compensation
+            assign cic_compensation_active = 1'b0;
+            assign {conditioned_strobe, conditioned_i, conditioned_q} =
+                   {strobe_unscaled, i_unscaled, q_unscaled};
+         end
+
+         wire [WIDTH-1:0] filtered_i, filtered_q;
+         wire filtered_strobe;
+         if (WIDEBAND_RX) begin : gen_wideband
+            reg active = 0;
+            always @(posedge clk)
+               if (rst || clr)
+                  active <= 1'b0;
+               else if (!run)
+                  active <= wideband_enable && cic_decim_rate == 8'd1 && !enable_hb1;
+            assign wideband_active = active;
+
+            wire [WIDTH-1:0] fir_i, fir_q;
+            wire fir_valid;
+            wire fir_reset = rst || clr || !run || !active;
+            b210_wideband_fir wideband_i
+              (.clk(clk), .reset(fir_reset), .in_valid(conditioned_strobe),
+               .input_code(conditioned_i), .out_valid(fir_valid), .output_code(fir_i));
+            b210_wideband_fir wideband_q
+              (.clk(clk), .reset(fir_reset), .in_valid(conditioned_strobe),
+               .input_code(conditioned_q), .out_valid(), .output_code(fir_q));
+            assign filtered_strobe = active ? (run && fir_valid) : conditioned_strobe;
+            assign {filtered_i, filtered_q} = active ? {fir_i, fir_q} :
+                                                        {conditioned_i, conditioned_q};
+         end else begin : gen_no_wideband
+            assign wideband_active = 1'b0;
+            assign {filtered_strobe, filtered_i, filtered_q} =
+                   {conditioned_strobe, conditioned_i, conditioned_q};
+         end
+
 	 // round to 19 bits for clip (->18) followed by multiplication (total gain of 6 bits)
 	 wire [18:0]  i_unscaled_rnd, q_unscaled_rnd;
 
-	 round #(
-	   .bits_in(WIDTH),
-	   .bits_out(19)
-	 ) unscaled_rnd_i (
-	   .in(i_unscaled),
-	   .out(i_unscaled_rnd)
-	 );
-	 round #(
-	   .bits_in(WIDTH),
-	   .bits_out(19)
-	 ) unscaled_rnd_q (
-	   .in(q_unscaled),
-	   .out(q_unscaled_rnd)
-	 );
+         b210_rx_prescaler_round #(.WIDTH(WIDTH)) unscaled_rnd_i
+           (.value(filtered_i), .round_enable(rx_prescale_round), .result(i_unscaled_rnd));
+         b210_rx_prescaler_round #(.WIDTH(WIDTH)) unscaled_rnd_q
+           (.value(filtered_q), .round_enable(rx_prescale_round), .result(q_unscaled_rnd));
 
 	 // Need to clip 1 bit here or we lose small signal performance out the
 	 // truncated LSB's for worst case CIC gain cases.
@@ -261,9 +330,9 @@ module ddc_chain
 	 wire [17:0] i_unscaled_clip, q_unscaled_clip;
 
 	 clip_reg #(.bits_in(19), .bits_out(18), .STROBED(1)) unscaled_clip_i
-	   (.clk(clk), .in(i_unscaled_rnd), .strobe_in(strobe_unscaled), .out(i_unscaled_clip[17:0]), .strobe_out(strobe_unscaled_clip));
+	   (.clk(clk), .in(i_unscaled_rnd), .strobe_in(filtered_strobe), .out(i_unscaled_clip[17:0]), .strobe_out(strobe_unscaled_clip));
 	 clip_reg #(.bits_in(19), .bits_out(18), .STROBED(1)) unscaled_clip_q
-	   (.clk(clk), .in(q_unscaled_rnd), .strobe_in(strobe_unscaled), .out(q_unscaled_clip[17:0]), .strobe_out());
+	   (.clk(clk), .in(q_unscaled_rnd), .strobe_in(filtered_strobe), .out(q_unscaled_clip[17:0]), .strobe_out());
 
 	 // Apply scaling gain to compensate for CORDIC and CIC gain adjustments so that signal swing over network transport has
 	 // optimal dynamic range.
@@ -302,10 +371,10 @@ module ddc_chain
 	 clip_reg #(.bits_in(36), .bits_out(33), .STROBED(1)) clip_q
 	   (.clk(clk), .in(prod_q[35:0]), .strobe_in(strobe_scaled), .out(q_clip), .strobe_out());
 
-	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16)) round_i
-	   (.clk(clk), .reset(rst), .in(i_clip), .strobe_in(strobe_clip), .out(sample[31:16]), .strobe_out(strobe));
-	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16)) round_q
-	   (.clk(clk), .reset(rst), .in(q_clip), .strobe_in(strobe_clip), .out(sample[15:0]), .strobe_out());
+	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16), .ENABLE_RNE(1)) round_i
+	   (.clk(clk), .reset(rst), .in(i_clip), .strobe_in(strobe_clip), .rne_enable(rx_output_round), .out(sample[31:16]), .strobe_out(strobe));
+	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16), .ENABLE_RNE(1)) round_q
+	   (.clk(clk), .reset(rst), .in(q_clip), .strobe_in(strobe_clip), .rne_enable(rx_output_round), .out(sample[15:0]), .strobe_out());
 
       end else begin: old_hb // block: new_hb
 	 ///////////////////////////////////////////////
@@ -337,20 +406,10 @@ module ddc_chain
 	 // round to 19 bits for clip (->18) followed by multiplication (total gain of 6 bits)
 	 wire [18:0]  i_hb_out_rnd, q_hb_out_rnd;
 
-	 round #(
-	   .bits_in(WIDTH),
-	   .bits_out(19)
-	 ) hb_out_rnd_i (
-	   .in(i_hb2),
-	   .out(i_hb_out_rnd)
-	 );
-	 round #(
-	   .bits_in(WIDTH),
-	   .bits_out(19)
-	 ) hb_out_rnd_q (
-	   .in(q_hb2),
-	   .out(q_hb_out_rnd)
-	 );
+         b210_rx_prescaler_round #(.WIDTH(WIDTH)) hb_out_rnd_i
+           (.value(i_hb2), .round_enable(rx_prescale_round), .result(i_hb_out_rnd));
+         b210_rx_prescaler_round #(.WIDTH(WIDTH)) hb_out_rnd_q
+           (.value(q_hb2), .round_enable(rx_prescale_round), .result(q_hb_out_rnd));
 
 	 // Need to clip 1 bit here or we loose small signal performance out the truncated LSB's for worst case CIC gain cases.
 	 wire strobe_unscaled_clip;
@@ -397,16 +456,36 @@ module ddc_chain
 	 clip_reg #(.bits_in(36), .bits_out(33), .STROBED(1)) clip_q
 	   (.clk(clk), .in(prod_q[35:0]), .strobe_in(strobe_scaled), .out(q_clip), .strobe_out());
 
-	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16)) round_i
-	   (.clk(clk), .reset(rst), .in(i_clip), .strobe_in(strobe_clip), .out(sample[31:16]), .strobe_out(strobe));
-	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16)) round_q
-	   (.clk(clk), .reset(rst), .in(q_clip), .strobe_in(strobe_clip), .out(sample[15:0]), .strobe_out());
+	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16), .ENABLE_RNE(1)) round_i
+	   (.clk(clk), .reset(rst), .in(i_clip), .strobe_in(strobe_clip), .rne_enable(rx_output_round), .out(sample[31:16]), .strobe_out(strobe));
+	 round_sd #(.WIDTH_IN(33), .WIDTH_OUT(16), .ENABLE_RNE(1)) round_q
+	   (.clk(clk), .reset(rst), .in(q_clip), .strobe_in(strobe_clip), .rne_enable(rx_output_round), .out(sample[15:0]), .strobe_out());
 
       end // block: old_hb
    endgenerate
 
 
 
+   if (NEW_HB_DECIM != 1) begin : gen_legacy_no_compensation
+      assign cic_compensation_active = 1'b0;
+      assign wideband_active = 1'b0;
+   end
+
    assign debug = {enable_hb1, enable_hb2, run, strobe, strobe_cic, strobe_hb1, strobe_hb2};
 
 endmodule // ddc_chain
+
+// Keep the existing 19-bit quantiser boundary ahead of the 18-bit clip.
+module b210_rx_prescaler_round #(parameter WIDTH = 24) (
+   input wire [WIDTH-1:0] value,
+   input wire round_enable,
+   output wire [18:0] result
+);
+   localparam [4:0] SHIFT = WIDTH - 19;
+   wire [18:0] vendor_code, rne_code;
+   round #(.bits_in(WIDTH), .bits_out(19)) vendor_round
+     (.in(value), .out(vendor_code), .err());
+   cic_round_saturate #(.bw(19), .maxbitgain(WIDTH-19)) rne_round
+     (.shift(SHIFT), .signal_in(value), .saturated(rne_code));
+   assign result = round_enable ? rne_code : vendor_code;
+endmodule

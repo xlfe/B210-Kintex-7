@@ -87,3 +87,54 @@ def test_rx_pattern_requires_capability_and_checks_readback():
     registers.peek64.assert_called_once_with(32)
     with pytest.raises(ValueError, match="readback"):
         set_rx_pattern(registers, {"capabilities": "03"}, "off")
+
+
+def test_tx_output_mode_requires_capability_and_checks_readback():
+    from b210_extension import set_tx_output_mode
+
+    registers = Mock()
+    with pytest.raises(ValueError, match="does not advertise"):
+        set_tx_output_mode(registers, {"capabilities": "0401"}, "rne")
+    registers.poke32.assert_not_called()
+
+    registers.peek64.return_value = 1
+    set_tx_output_mode(registers, {"capabilities": "0801"}, "rne")
+    registers.poke32.assert_called_once_with(184, 1)
+    registers.peek64.assert_called_once_with(184)
+    with pytest.raises(ValueError, match="Stop TX"):
+        set_tx_output_mode(registers, {"capabilities": "0801"}, "vendor")
+
+
+def test_cic_compensation_reports_requested_and_active_state():
+    from b210_extension import set_cic_compensation
+
+    registers = Mock()
+    with pytest.raises(ValueError, match="does not advertise"):
+        set_cic_compensation(registers, {"capabilities": "0801"}, True)
+    registers.poke32.assert_not_called()
+
+    for status, active in ((1, False), (3, True)):
+        registers.peek64.return_value = status
+        assert set_cic_compensation(registers, {"capabilities": "1001"}, True) == {
+            "requested": True, "active": active,
+        }
+    registers.poke32.assert_called_with(192, 1)
+    registers.peek64.assert_called_with(192)
+    with pytest.raises(ValueError, match="Stop RX"):
+        set_cic_compensation(registers, {"capabilities": "1001"}, False)
+
+
+def test_wideband_reports_requested_and_active_state():
+    from b210_extension import set_wideband_rx
+
+    registers = Mock()
+    with pytest.raises(ValueError, match="does not advertise"):
+        set_wideband_rx(registers, {"capabilities": "1001"}, True)
+    registers.poke32.assert_not_called()
+    for status, active in ((1, False), (3, True)):
+        registers.peek64.return_value = status
+        assert set_wideband_rx(registers, {"capabilities": "2001"}, True) == {
+            "requested": True, "active": active,
+        }
+    registers.poke32.assert_called_with(200, 1)
+    registers.peek64.assert_called_with(200)

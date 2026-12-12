@@ -5,7 +5,9 @@ if {$argc != 1} {
 set root [file normalize [lindex $argv 0]]
 set lib [file join $root fpga B210_Project_Firmwire.srcs sources_1 imports B210_Project_Firmwire lib]
 read_verilog [glob [file join $lib dsp *.v]]
+read_mem [file join $lib dsp cic_compensation.mem]
 read_verilog [file join $lib control setting_reg.v]
+read_verilog [file join $lib radio_200 radio_legacy.v]
 read_verilog [file join $root tests rtl vendor_chains_dut.v]
 foreach name {hbdec1 hbdec2} {
     read_verilog [file join $root fpga top b200 coregen_dsp "$name.v"]

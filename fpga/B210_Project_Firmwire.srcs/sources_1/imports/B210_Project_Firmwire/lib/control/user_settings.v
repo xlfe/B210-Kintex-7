@@ -68,15 +68,23 @@ endmodule // user_settings
 // SPDX-License-Identifier: LGPL-3.0-or-later
 module b210_extension_readback #(
     parameter [63:0] BUILD_ID = 64'd0,
-    parameter RX_PATTERN = 0
+    parameter RX_PATTERN = 0,
+    parameter RX_CIC = 0,
+    parameter TX_CIC = 0,
+    parameter RX_CORDIC = 0,
+    parameter RX_PRESCALE = 0,
+    parameter RX_OUTPUT = 0,
+    parameter TX_OUTPUT = 0,
+    parameter CIC_COMPENSATION = 0,
+    parameter WIDEBAND_RX = 0
 ) (
     input [7:0] slot,
     output reg [63:0] value
 );
     always @*
       case (slot)
-        8'd1: value = {32'h4232314b, 16'd1, 15'd0, RX_PATTERN != 0}; // ABI 1.x
-        8'd2: value = {62'd0, RX_PATTERN != 0, 1'b1}; // Capability bitmap
+        8'd1: value = {32'h4232314b, 16'd1, (WIDEBAND_RX ? 16'd13 : CIC_COMPENSATION ? 16'd12 : TX_OUTPUT ? 16'd11 : RX_OUTPUT ? 16'd10 : RX_PRESCALE ? 16'd9 : RX_CORDIC ? 16'd7 : TX_CIC ? 16'd6 : RX_CIC ? 16'd5 : RX_PATTERN ? 16'd1 : 16'd0)}; // ABI 1.x
+        8'd2: value = {50'd0, WIDEBAND_RX != 0, CIC_COMPENSATION != 0, TX_OUTPUT != 0, RX_OUTPUT != 0, RX_PRESCALE != 0, 1'b0, RX_CORDIC != 0, TX_CIC != 0, RX_CIC != 0, 3'd0, RX_PATTERN != 0, 1'b1}; // Capability bitmap
         8'd3: value = BUILD_ID;
         default: value = 0;
       endcase

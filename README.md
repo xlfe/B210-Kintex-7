@@ -37,6 +37,32 @@ Evidence: [foundation](docs/evidence/1-foundation.md). Design notes:
 [F2b](docs/SDR-F2b-rx-pattern.md),
 [F3a](docs/SDR-F3a-cdc-constraints.md).
 
+### 2. DSP fixes: rounding, saturation, CIC compensation and a wideband FIR
+
+- **RX CIC rounding.** An independent signed round-half-to-even and
+  saturating reducer replaces truncation after the RX CIC, with a
+  run-time switch back to the vendor behaviour.
+- **TX CIC and the remaining narrowing stages.** The same treatment
+  for the TX CIC, the RX CORDIC, the RX pre-scaler and the RX and TX
+  output stages, so no stage wraps around on overflow. Each has a
+  vendor mode.
+- **CIC passband compensation.** A bypassable 11-tap compensation
+  filter, off by default, selected by CIC rate and halfband setting,
+  flattens the passband at odd decimation rates. DC gain is one, so
+  UHD scaling is unchanged.
+- **Wideband RX FIR.** A 33-tap FIR, off by default, flattens the band
+  edges at 56 MS/s.
+
+Evidence: [DSP fixes](docs/evidence/2-dsp-fixes.md). Design notes:
+[D1](docs/SDR-D1-runtime-rx-cic.md),
+[D2 TX CIC](docs/SDR-D2-runtime-tx-cic.md),
+[D2 RX CORDIC](docs/SDR-D2-rx-cordic.md),
+[D2 RX pre-scaler](docs/SDR-D2-rx-prescaler.md),
+[D2 RX output](docs/SDR-D2-rx-output.md),
+[D2 TX output](docs/SDR-D2-tx-output.md),
+[D3](docs/SDR-D3-cic-compensation.md),
+[D4](docs/SDR-D4-wideband-rx.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>

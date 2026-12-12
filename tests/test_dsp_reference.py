@@ -24,16 +24,18 @@ def test_integer_rounding_against_exact_rational_oracle():
 
 
 @pytest.mark.parametrize("simulator", ["icarus", "verilator"])
-def test_vendor_cic_width_reduction(tmp_path, monkeypatch, simulator):
+@pytest.mark.parametrize(("name", "width"), [("cic_dec_shifter", 24), ("cic_int_shifter", 18)])
+def test_vendor_cic_width_reduction(tmp_path, monkeypatch, simulator, name, width):
     source = next((ROOT / "fpga").glob("*.srcs/**/dsp/cic_dec_shifter.v"))
+    sources = [source] if name == source.stem else [source, source.with_name(f"{name}.v")]
     monkeypatch.syspath_prepend(str(ROOT / "tests" / "cocotb"))
     runner = get_runner(simulator)
     runner.build(
-        sources=[source], hdl_toplevel="cic_dec_shifter",
-        parameters={"bw": 24}, timescale=("1ns", "1ps"), build_dir=tmp_path,
+        sources=sources, hdl_toplevel=name,
+        parameters={"bw": width}, timescale=("1ns", "1ps"), build_dir=tmp_path,
         build_args=["-Wno-WIDTH"] if simulator == "verilator" else [],
     )
-    runner.test(hdl_toplevel="cic_dec_shifter", test_module="cic_shifter")
+    runner.test(hdl_toplevel=name, test_module="cic_shifter")
 
 
 def test_cic_shape_and_r1_bypass():

@@ -13,13 +13,15 @@
 // NOTE   This only works for N=4, max decim rate of 128
 // NOTE   signal "rate" is EQUAL TO the actual rate, no more -1 BS
 
-module cic_dec_shifter(rate,signal_in,signal_out);
+module cic_dec_shifter(rate,signal_in,signal_out,round_enable);
    parameter bw = 16;
    parameter maxbitgain = 28;
 
    input [7:0] rate;
    input       wire [bw+maxbitgain-1:0] signal_in;
-   output      reg [bw-1:0] signal_out;
+   output      wire [bw-1:0] signal_out;
+   input       wire round_enable;
+   reg [bw-1:0] vendor_code;
 
    function [4:0] bitgain;
       input [7:0] rate;
@@ -60,37 +62,67 @@ module cic_dec_shifter(rate,signal_in,signal_out);
    
    wire [4:0] 	  shift = bitgain(rate);
    
-   // We should be able to do this, but can't ....
-   // assign 	  signal_out = signal_in[shift+bw-1:shift];
-   
+   wire [bw-1:0] saturated;
+   cic_round_saturate #(.bw(bw), .maxbitgain(maxbitgain))
+      rounder(.shift(shift), .signal_in(signal_in), .saturated(saturated));
+   assign signal_out = round_enable ? saturated : vendor_code;
+
    always @*
      case(shift)
-       5'd0  : signal_out = signal_in[0+bw-1:0];
-       5'd4  : signal_out = signal_in[4+bw-1:4];
-       5'd7  : signal_out = signal_in[7+bw-1:7];
-       5'd8  : signal_out = signal_in[8+bw-1:8];
-       5'd10 : signal_out = signal_in[10+bw-1:10];
-       5'd11 : signal_out = signal_in[11+bw-1:11];
-       5'd12 : signal_out = signal_in[12+bw-1:12];
-       5'd13 : signal_out = signal_in[13+bw-1:13];
-       5'd14 : signal_out = signal_in[14+bw-1:14];
-       5'd15 : signal_out = signal_in[15+bw-1:15];
-       5'd16 : signal_out = signal_in[16+bw-1:16];
-       5'd17 : signal_out = signal_in[17+bw-1:17];
-       5'd18 : signal_out = signal_in[18+bw-1:18];
-       5'd19 : signal_out = signal_in[19+bw-1:19];
-       5'd20 : signal_out = signal_in[20+bw-1:20];
-       5'd21 : signal_out = signal_in[21+bw-1:21];
-       5'd22 : signal_out = signal_in[22+bw-1:22];
-       5'd23 : signal_out = signal_in[23+bw-1:23];
-       5'd24 : signal_out = signal_in[24+bw-1:24];
-       5'd25 : signal_out = signal_in[25+bw-1:25];
-       5'd26 : signal_out = signal_in[26+bw-1:26];
-       5'd27 : signal_out = signal_in[27+bw-1:27];
-       5'd28 : signal_out = signal_in[28+bw-1:28];
+       5'd0  : vendor_code = signal_in[0+bw-1:0];
+       5'd4  : vendor_code = signal_in[4+bw-1:4];
+       5'd7  : vendor_code = signal_in[7+bw-1:7];
+       5'd8  : vendor_code = signal_in[8+bw-1:8];
+       5'd10 : vendor_code = signal_in[10+bw-1:10];
+       5'd11 : vendor_code = signal_in[11+bw-1:11];
+       5'd12 : vendor_code = signal_in[12+bw-1:12];
+       5'd13 : vendor_code = signal_in[13+bw-1:13];
+       5'd14 : vendor_code = signal_in[14+bw-1:14];
+       5'd15 : vendor_code = signal_in[15+bw-1:15];
+       5'd16 : vendor_code = signal_in[16+bw-1:16];
+       5'd17 : vendor_code = signal_in[17+bw-1:17];
+       5'd18 : vendor_code = signal_in[18+bw-1:18];
+       5'd19 : vendor_code = signal_in[19+bw-1:19];
+       5'd20 : vendor_code = signal_in[20+bw-1:20];
+       5'd21 : vendor_code = signal_in[21+bw-1:21];
+       5'd22 : vendor_code = signal_in[22+bw-1:22];
+       5'd23 : vendor_code = signal_in[23+bw-1:23];
+       5'd24 : vendor_code = signal_in[24+bw-1:24];
+       5'd25 : vendor_code = signal_in[25+bw-1:25];
+       5'd26 : vendor_code = signal_in[26+bw-1:26];
+       5'd27 : vendor_code = signal_in[27+bw-1:27];
+       5'd28 : vendor_code = signal_in[28+bw-1:28];
        
-       default : signal_out = signal_in[28+bw-1:28];
+       default : vendor_code = signal_in[28+bw-1:28];
      endcase // case(shift)
 
 endmodule // cic_dec_shifter
 
+// Shared by the receive and transmit CIC reducers.
+module cic_round_saturate #(
+   parameter bw = 16,
+   parameter maxbitgain = 28
+) (
+   input wire [4:0] shift,
+   input wire [bw+maxbitgain-1:0] signal_in,
+   output wire [bw-1:0] saturated
+);
+   localparam ACC_WIDTH = bw + maxbitgain;
+   localparam signed [bw-1:0] MIN_CODE = {1'b1, {(bw-1){1'b0}}};
+   localparam signed [bw-1:0] MAX_CODE = {1'b0, {(bw-1){1'b1}}};
+
+   // The arithmetic shift gives the floor. At an exact half step,
+   // increment only if that floor is odd, including negative ties.
+   wire signed [ACC_WIDTH:0] floor_code =
+       $signed({signal_in[ACC_WIDTH-1], signal_in}) >>> shift;
+   wire [maxbitgain-1:0] discarded =
+       signal_in[maxbitgain-1:0] << (maxbitgain - shift);
+   wire round_up = discarded[maxbitgain-1] &&
+                   ((|discarded[maxbitgain-2:0]) || floor_code[0]);
+   wire signed [ACC_WIDTH:0] rounded =
+       floor_code + $signed({{ACC_WIDTH{1'b0}}, round_up});
+   wire signed [ACC_WIDTH:0] min_extended = {{(maxbitgain+1){1'b1}}, MIN_CODE};
+   wire signed [ACC_WIDTH:0] max_extended = {{(maxbitgain+1){1'b0}}, MAX_CODE};
+   assign saturated = rounded > max_extended ? MAX_CODE :
+                            rounded < min_extended ? MIN_CODE : rounded[bw-1:0];
+endmodule

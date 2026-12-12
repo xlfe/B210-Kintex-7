@@ -17,7 +17,7 @@ module b210_identity_tb;
   radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_BUILD_ID(BUILD_ID))
       radio_0(.radio_clk(clk), .radio_rst(rst), .rx(input_0));
   radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_BUILD_ID(BUILD_ID),
-                 .B210_RX_PATTERN(1))
+                 .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1), .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1))
       radio_1(.radio_clk(clk), .radio_rst(rst), .rx(input_1));
   radio_legacy #(.USER_SETTINGS(0))
       control(.radio_clk(clk), .radio_rst(rst));
@@ -45,8 +45,8 @@ module b210_identity_tb;
   task read_identity(input [7:0] slot, input [63:0] expected);
     write_register(255, slot);
     write_register(32, 7);
-    if (reply_0 !== expected || reply_1 !== (slot == 1 ? 64'h4232314b00010001 :
-                      slot == 2 ? 64'd3 : expected) || reply_control !== 0)
+    if (reply_0 !== expected || reply_1 !== (slot == 1 ? 64'h4232314b0001000b :
+                      slot == 2 ? 64'd3811 : expected) || reply_control !== 0)
       $fatal(1, "Identity slot %d readback disagreement", slot);
   endtask
 
@@ -60,6 +60,78 @@ module b210_identity_tb;
     write_register(32, 7);
     if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
       $fatal(1, "Mode readback disagrees for expected mode %0d", expected);
+  endtask
+
+  task set_cic(input [31:0] mode);
+    write_register(253, 32);
+    write_register(254, mode);
+  endtask
+
+  task check_cic(input [63:0] expected);
+    write_register(255, 16);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "CIC mode readback disagrees for expected mode %0d", expected);
+  endtask
+
+  task set_tx_cic(input [31:0] mode);
+    write_register(253, 34);
+    write_register(254, mode);
+  endtask
+
+  task check_tx_cic(input [63:0] expected);
+    write_register(255, 17);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "TX CIC mode readback disagrees for expected mode %0d", expected);
+  endtask
+
+  task set_cordic(input [31:0] mode);
+    write_register(253, 36);
+    write_register(254, mode);
+  endtask
+
+  task check_cordic(input [63:0] expected);
+    write_register(255, 18);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "CORDIC mode readback disagrees for expected mode %0d", expected);
+  endtask
+
+  task set_prescale(input [31:0] mode);
+    write_register(253, 42);
+    write_register(254, mode);
+  endtask
+
+  task check_prescale(input [63:0] expected);
+    write_register(255, 21);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "Pre-scaler readback disagrees for expected mode %0d", expected);
+  endtask
+
+  task set_output_rounding(input [31:0] mode);
+    write_register(253, 44);
+    write_register(254, mode);
+  endtask
+
+  task check_output_rounding(input [63:0] expected);
+    write_register(255, 22);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "RX output rounding readback disagrees for mode %0d", expected);
+  endtask
+
+  task set_tx_output_rounding(input [31:0] mode);
+    write_register(253, 46);
+    write_register(254, mode);
+  endtask
+
+  task check_tx_output_rounding(input [63:0] expected);
+    write_register(255, 23);
+    write_register(32, 7);
+    if (reply_0 !== 0 || reply_1 !== expected || reply_control !== 0)
+      $fatal(1, "TX output rounding readback disagrees for mode %0d", expected);
   endtask
 
   reg pattern_write = 0;
@@ -106,6 +178,20 @@ module b210_identity_tb;
     repeat (2) @(negedge clk);
     rst = 0;
 
+    force radio_1.run_tx = 1'b0;
+    check_tx_output_rounding(0);
+    set_tx_output_rounding(1);
+    check_tx_output_rounding(1);
+    set_tx_output_rounding(2);
+    check_tx_output_rounding(1);
+    force radio_1.run_tx = 1'b1;
+    set_tx_output_rounding(0);
+    check_tx_output_rounding(1);
+    force radio_1.run_tx = 1'b0;
+    set_tx_output_rounding(0);
+    check_tx_output_rounding(0);
+    release radio_1.run_tx;
+
     write_register(21, 32'ha5a55a5a);
     write_register(32, 0);
     if (reply_0 !== reply_control || reply_1 !== reply_control ||
@@ -132,6 +218,72 @@ module b210_identity_tb;
     rst = 0;
     read_identity(0, 0);
     read_identity(3, BUILD_ID);
+    force radio_1.run_rx = 1'b0;
+    check_cic(0);
+    set_cic(1);
+    check_cic(1);
+    set_cic(32'h80000000);
+    check_cic(1);
+    force radio_1.run_rx = 1'b1;
+    set_cic(0);
+    check_cic(1);
+    force radio_1.run_rx = 1'b0;
+    set_cic(0);
+    check_cic(0);
+    release radio_1.run_rx;
+    force radio_1.run_tx = 1'b0;
+    check_tx_cic(0);
+    set_tx_cic(1);
+    check_tx_cic(1);
+    check_cic(0);
+    set_tx_cic(2);
+    check_tx_cic(1);
+    force radio_1.run_tx = 1'b1;
+    set_tx_cic(0);
+    check_tx_cic(1);
+    force radio_1.run_tx = 1'b0;
+    set_tx_cic(0);
+    check_tx_cic(0);
+    release radio_1.run_tx;
+    force radio_1.run_rx = 1'b0;
+    check_cordic(0);
+    set_cordic(1);
+    check_cordic(1);
+    check_cic(0);
+    check_tx_cic(0);
+    set_cordic(2);
+    check_cordic(1);
+    force radio_1.run_rx = 1'b1;
+    set_cordic(0);
+    check_cordic(1);
+    force radio_1.run_rx = 1'b0;
+    set_cordic(0);
+    check_cordic(0);
+    check_prescale(0);
+    set_prescale(1);
+    check_prescale(1);
+    check_cordic(0);
+    set_prescale(2);
+    check_prescale(1);
+    force radio_1.run_rx = 1'b1;
+    set_prescale(0);
+    check_prescale(1);
+    force radio_1.run_rx = 1'b0;
+    set_prescale(0);
+    check_prescale(0);
+    check_output_rounding(0);
+    set_output_rounding(1);
+    check_output_rounding(1);
+    check_prescale(0);
+    set_output_rounding(2);
+    check_output_rounding(1);
+    force radio_1.run_rx = 1'b1;
+    set_output_rounding(0);
+    check_output_rounding(1);
+    force radio_1.run_rx = 1'b0;
+    set_output_rounding(0);
+    check_output_rounding(0);
+    release radio_1.run_rx;
     check_mode(0);
     if (radio_1.rx_fe !== input_1) $fatal(1, "Reset bypass");
     set_pattern(1);

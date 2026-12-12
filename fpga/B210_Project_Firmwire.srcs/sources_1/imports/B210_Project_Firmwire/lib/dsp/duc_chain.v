@@ -26,6 +26,7 @@ module duc_chain
    // From TX control
    input [31:0] sample,
    input run,
+   input tx_cic_round,
    output strobe,
    output [31:0] debug
    );
@@ -178,12 +179,12 @@ module duc_chain
    cic_interp  #(.bw(18),.N(4),.log2_of_max_rate(7))
      cic_interp_i(.clock(clk),.reset(rst),.enable(run & ~rate_change),.rate(interp_rate),
 		  .strobe_in(strobe_cic),.strobe_out(1'd1),
-		  .signal_in(hb2_i),.signal_out(i_interp));
+		  .signal_in(hb2_i),.signal_out(i_interp),.round_enable(tx_cic_round));
 
    cic_interp  #(.bw(18),.N(4),.log2_of_max_rate(7))
      cic_interp_q(.clock(clk),.reset(rst),.enable(run & ~rate_change),.rate(interp_rate),
 		  .strobe_in(strobe_cic),.strobe_out(1'd1),
-		  .signal_in(hb2_q),.signal_out(q_interp));
+		  .signal_in(hb2_q),.signal_out(q_interp),.round_enable(tx_cic_round));
 
    localparam  cwidth = WIDTH;  // was 18
    localparam  zwidth = 24;  // was 16

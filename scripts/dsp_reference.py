@@ -53,7 +53,7 @@ def cic_boxcar(samples, rate, stages=4):
     return samples
 
 
-def vendor_cic_stream(samples, rate, direction, bits):
+def vendor_cic_stream(samples, rate, direction, bits, *, rx_round=False, tx_round=False):
     """Model registered CIC outputs for a fresh run with no fast-clock stalls.
 
     The slow strobe occurs on the last fast edge of each rate interval.
@@ -76,7 +76,9 @@ def vendor_cic_stream(samples, rate, direction, bits):
     else:
         raise ValueError("CIC direction must be rx or tx")
     if direction == "tx":
-        return [signed_wrap(value >> shift, bits) for value in ([0] * delay + filtered)[:len(samples)]]
+        return [(round_nearest_even_saturate(value, shift, bits) if tx_round
+                 else signed_wrap(value >> shift, bits))
+                for value in ([0] * delay + filtered)[:len(samples)]]
 
     output = []
     held = 0
@@ -84,6 +86,8 @@ def vendor_cic_stream(samples, rate, direction, bits):
         # The comb only updates at the slow strobe. The final register
         # exposes that result on the next fast-clock edge.
         if index % rate == 0 and index > delay:
-            held = signed_wrap(filtered[index - delay - 1] >> shift, bits)
+            value = filtered[index - delay - 1]
+            held = (round_nearest_even_saturate(value, shift, bits) if rx_round
+                    else signed_wrap(value >> shift, bits))
         output.append(held)
     return output

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -60,7 +61,8 @@ def test_receive_records_gap_at_next_stored_sample(tmp_path, interrupted):
     assert stream.commands == ["start", "stop"]
 
 
-def test_capture_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch):
+@pytest.mark.parametrize("wideband", [False, True])
+def test_capture_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, wideband):
     def recv(buffer, metadata, timeout):
         metadata.error_code = "none"
         metadata.has_time_spec = True
@@ -90,19 +92,86 @@ def test_capture_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch):
         image = tmp_path / f"{name}.bin"
         image.write_text(name)
         output = tmp_path / name
+        extension_args = []
+        device_args = f"type=b200,serial=test-serial,fpga={image}"
+        on = name == "candidate"
+        if wideband:
+            extension_args = ["--wideband-rx", "on" if on else "off",
+                              "--expect-build-id", "0000000000000001"]
+            device_args += ",enable_user_regs,master_clock_rate=56000000"
+            registers = radio.get_user_settings_iface.return_value
+            registers.peek64.side_effect = {8: 0x4232314B0001000D, 16: 8193, 24: 1,
+                                            200: 3 if on else 0}.__getitem__
+            registers.poke32.reset_mock()
+            radio.set_rx_rate.reset_mock()
+            def open_stream(_):
+                registers.poke32.assert_called_once_with(200, int(on))
+                return radio.get_rx_stream.return_value
+
+            radio.get_rx_stream.side_effect = open_stream
         monkeypatch.setattr(sys, "argv", [
             "capture_iq.py", str(output), "--fpga", str(image), "--serial", "test-serial",
             "--stimulus-id", "test-tone", "--samples", "1024", "--rate", "56000000",
             "--frequency", "100000000", "--lo-offset", "1000000", "--gain", "20",
-            "--bandwidth", "56000000", "--dc-tracking", "off",
+            "--bandwidth", "56000000", "--dc-tracking", "off", *extension_args,
         ])
         main()
-        uhd.usrp.MultiUSRP.assert_called_with(f"type=b200,serial=test-serial,fpga={image}")
+        uhd.usrp.MultiUSRP.assert_called_with(device_args)
+        if wideband:
+            radio.set_rx_rate.assert_called_once_with(56e6, 0)
+            assert radio.mock_calls.index(("set_rx_rate", (56e6, 0), {})) < radio.mock_calls.index(
+                ("get_user_settings_iface().poke32", (200, int(on)), {}),
+            )
+            sidecar = json.loads((output / "capture.json").read_text())
+            assert sidecar["fpga_build_id"] == "0000000000000001"
+            assert sidecar["wideband_rx"] == {
+                "requested": on, "active": on, "added_pipeline_radio_clocks": 7 if on else 0,
+                "group_delay_output_samples": 16 if on else 0,
+            }
+            radio.reset_mock()
         paths.extend([output / "capture.iq", output / "capture.json"])
 
     types.TuneRequest.assert_called_with(100e6, 1e6)
-    radio.set_rx_dc_offset.assert_called_with(enb=False, chan=0)
+    if not wideband:
+        radio.set_rx_dc_offset.assert_called_with(enb=False, chan=0)
     result = compare_dc(paths, 0)
     assert result["magnitude_reduction_percent"] == 50
     assert result["baseline_metadata"]["actual_rf_frequency_hz"] == 101e6
     assert result["baseline_metadata"]["fpga_sha256"] != result["candidate_metadata"]["fpga_sha256"]
+
+
+def test_cic_pairs_use_one_device_and_stop_between_modes(tmp_path):
+    from capture_iq import capture_cic_pairs
+
+    actions = []
+    radio = Mock()
+    stream = radio.get_rx_stream.return_value
+    stream.issue_stream_cmd.side_effect = lambda command: actions.append(command.mode)
+
+    def recv(buffer, metadata, timeout):
+        metadata.error_code = "none"
+        metadata.has_time_spec = True
+        metadata.time_spec = SimpleNamespace(to_ticks=lambda rate: 0)
+        buffer[0, :] = 0.25 + 0j
+        return buffer.shape[1]
+
+    stream.recv.side_effect = recv
+    registers = Mock()
+    registers.poke32.side_effect = lambda address, value: actions.append(value)
+    registers.peek64.side_effect = lambda address: actions[-1]
+    output = tmp_path / "pairs"
+    capture_cic_pairs(radio, SimpleNamespace(types=stream_types()), Mock(), output,
+                      {"fpga_sha256": "same"}, 64, 8e6, registers,
+                      {"build_id": "1234567890abcdef", "capabilities": "20"}, 3, 210)
+
+    order = json.loads((output / "capture-order.json").read_text())["order"]
+    assert len(order) == 6
+    assert radio.get_rx_stream.call_count == 6
+    expected = []
+    for entry in order:
+        expected.extend([int(entry["mode"] == "rne"), "start", "stop"])
+        sidecar = json.loads((output / entry["directory"] / "capture.json").read_text())
+        assert sidecar["rx_cic_mode"] == entry["mode"]
+        assert sidecar["fpga_sha256"] == "same"
+        assert sidecar["sample_count"] == 64
+    assert actions == expected

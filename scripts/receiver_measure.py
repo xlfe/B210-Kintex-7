@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 
 import numpy as np
+from scipy.stats import t
 
 from offline_measure import capture_blocks, fingerprint, save_json, validate_capture_metadata
 
@@ -62,6 +63,64 @@ def compare_dc(paths, channel):
         "candidate_to_baseline_ratio": fraction,
         "magnitude_reduction_percent": 100 * (1 - fraction) if fraction is not None else None,
     }
+
+
+def measure_cic_pairs(root, channel):
+    """Compare per-segment DC, using each acquisition pair as one observation."""
+    order_path = root / "capture-order.json"
+    manifest = json.loads(order_path.read_text())
+    count = manifest["pair_count"]
+    order = manifest["order"]
+    if type(count) is not int or count < 2 or len(order) != 2 * count:
+        raise ValueError("At least two complete CIC pairs are required")
+    paths = [order_path]
+    rows = []
+    reference = None
+    keys = (*CONDITIONS, "sample_count", "format", "byte_order", "iq_order",
+            "full_scale", "fpga_sha256", "fpga_build_id", "uhd_version")
+    for index in range(count):
+        pair = index + 1
+        entries = order[2 * index:2 * index + 2]
+        if {entry["mode"] for entry in entries} != {"vendor", "rne"}:
+            raise ValueError(f"Pair {pair} requires one capture in each mode")
+        vectors = {}
+        for position, entry in enumerate(entries, 1):
+            mode = entry["mode"]
+            directory = f"{pair:03d}-{position}-{mode}"
+            if entry != {"pair": pair, "position": position, "mode": mode, "directory": directory}:
+                raise ValueError(f"Unexpected capture order entry for {directory}")
+            iq = root / directory / "capture.iq"
+            sidecar = root / directory / "capture.json"
+            metadata = load_metadata(sidecar)
+            if (metadata.get("rx_cic_pair") != pair or metadata.get("rx_cic_position") != position
+                    or metadata.get("rx_cic_mode") != mode
+                    or metadata.get("rx_cic_order_seed") != manifest["seed"]):
+                raise ValueError(f"Mode or order metadata differs: {sidecar}")
+            for key in ("fpga_sha256", "fpga_build_id", "uhd_version"):
+                if not metadata.get(key):
+                    raise ValueError(f"Missing {key}: {sidecar}")
+            if reference is None:
+                reference = metadata
+            check_conditions(reference, metadata, keys)
+            paths.extend((iq, sidecar))
+            vectors[mode] = dc_vector(iq, metadata, channel)
+        delta = {key: vectors["rne"][key] - vectors["vendor"][key]
+                 for key in ("i_fs", "q_fs", "magnitude_fs")}
+        rows.append({"pair": pair, "order": [entry["mode"] for entry in entries],
+                     **vectors, "rne_minus_vendor": delta})
+    summary = {}
+    quantile = t.ppf(0.975, count - 1)
+    for key in ("i_fs", "q_fs", "magnitude_fs"):
+        values = np.array([row["rne_minus_vendor"][key] for row in rows])
+        mean = float(values.mean())
+        half_width = float(quantile * values.std(ddof=1) / math.sqrt(count))
+        summary[key] = {"mean": mean, "ci95": [mean - half_width, mean + half_width]}
+    return {
+        "evidence": reference["origin"], "channel": channel,
+        "conditions": {key: reference[key] for key in keys if key in reference},
+        "interval": "Marginal 95% paired Student t intervals across capture pairs",
+        "pair_count": count, "pairs": rows, "rne_minus_vendor": summary,
+    }, paths
 
 
 def tone_amplitude(path, metadata, channel, offset_hz):
@@ -169,13 +228,17 @@ def main():
                     help="baseline IQ and JSON, then candidate IQ and JSON")
     sweep = actions.add_parser("sweep", help="measure a set of calibrated tone captures")
     sweep.add_argument("spec", type=Path)
-    for action in (dc, sweep):
+    paired = actions.add_parser("cic-pairs", help="analyse randomised paired RX CIC captures")
+    paired.add_argument("capture_root", type=Path)
+    for action in (dc, sweep, paired):
         action.add_argument("output", type=Path)
         action.add_argument("--channel", type=int, default=0)
     args = parser.parse_args()
     if args.action == "dc":
         inputs = args.captures
         metrics = compare_dc(inputs, args.channel)
+    elif args.action == "cic-pairs":
+        metrics, inputs = measure_cic_pairs(args.capture_root, args.channel)
     else:
         metrics, inputs = measure_sweep(args.spec, args.channel)
     args.output.mkdir()
@@ -186,7 +249,7 @@ def main():
             fingerprint(Path(__file__)),
             fingerprint(Path(__file__).with_name("offline_measure.py")),
         ],
-        "tools": {"python": platform.python_version(), "numpy": version("numpy")},
+        "tools": {"python": platform.python_version(), "numpy": version("numpy"), "scipy": version("scipy")},
     })
 
 
