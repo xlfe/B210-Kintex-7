@@ -22,13 +22,14 @@ let
   # UHD 4.11.0.0 with the C0 extension patches from the public fork.
   uhd-swaar = pkgs.uhd.overrideAttrs (old: {
     pname = "uhd-swaar";
-    version = "4.11.0.0-swaar";
+    # Keep the exact upstream version: nixpkgs builds the stock images
+    # download URL (uhd-images_<version>.tar.xz) from it.
+    version = "4.11.0.0";
     src = pkgs.fetchFromGitHub {
       owner = "xlfe";
       repo = "uhd";
       rev = "f11f9dd011fa4dafa389ed1fa3470a3831e185b9";
-      # Replace with the hash Nix reports on the first build.
-      hash = lib.fakeHash;
+      hash = "sha256-P5bZkG+TMNkFb4ZwjbZuZQC+RQPjvRGxkZnj9o0wby0=";
     };
   });
 
