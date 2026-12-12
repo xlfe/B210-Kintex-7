@@ -150,6 +150,20 @@ and spectrum control, with tests, and C++ tools: an offline frame
 decoder, an FPGA DNA reader and the reference receiver used to qualify
 this release. See [host/README.md](host/README.md).
 
+### 7. Release swaar-1.0
+
+Two FPGA images, released together on 12 December 2026:
+
+- **Capability** (`b210-kintex7-swaar-capability-ca08000000000006.bin`),
+  from this branch: FPGA spectrum and mixed-rate narrowband lanes.
+- **Wideband** (`b210-kintex7-swaar-wideband-5c12000000000021.bin`),
+  from the `B210-Kintex7-SWAAR-wideband` branch: standard full-rate IQ
+  with every fix and no capability mode.
+
+The patched UHD for capability mode is the [`uhd`](uhd) submodule.
+Release notes, qualified operating points and known limitations:
+[release/RELEASE-NOTES.md](release/RELEASE-NOTES.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>
@@ -167,8 +181,9 @@ this release. See [host/README.md](host/README.md).
 ## Quick start
 
 1. Install UHD from Ettus Research (Windows installer, or the `uhd-host` package on Ubuntu) and download its standard images.
-2. Replace `usrp_b210_fpga.bin` in the UHD images folder with the file from the [Releases](../../releases) page.
+2. From the [Releases](../../releases) page, choose an image: **wideband** for standard full-rate IQ with stock UHD, or **capability** for FPGA spectrum and narrowband lanes. Copy it to the UHD images folder as `usrp_b210_fpga.bin`.
 3. Connect the board to a USB 3.0 port and run `uhd_find_devices` and `uhd_usrp_probe`.
+4. For capability mode, build the patched UHD from the `uhd` submodule (`git submodule update --init`) and the [host tools](host/README.md).
 
 The full steps are in the **[Quick Start Guide](docs/Quick-Start-Guide.md)** ([PDF](docs/Quick-Start-Guide.pdf)).
 
@@ -189,6 +204,7 @@ The detailed user manual (Windows and Ubuntu setup, SDRangel, URH, GNU Radio, SD
 | `scripts/` | Build, rebuild, timing and CDC report, and analysis scripts |
 | `host/` | Host tools for capability mode: Python libraries and C++ programs |
 | `release/` | Exact build steps and expected hashes for the released images |
+| `uhd/` | Submodule: UHD 4.11.0.0 with the C0 extension patches, needed for capability mode |
 | `images/` | Product photos |
 
 ## Downloads (Releases)
@@ -197,8 +213,11 @@ Large and prebuilt files are attached to the [Releases](../../releases) page ins
 
 | File | Contents |
 |---|---|
-| `B210-Kintex-7_FPGA-image_Vivado2024.1.zip` | `usrp_b210_fpga.bin` for this board (FPGA image V2.0, built 2026-10-22 from `fpga/`) |
-| `SHA256SUMS.txt` | SHA-256 checksums of the files above |
+| `b210-kintex7-swaar-capability-ca08000000000006.bin` | Capability image, release swaar-1.0 |
+| `b210-kintex7-swaar-wideband-5c12000000000021.bin` | Wideband image, release swaar-1.0 |
+| `SHA256SUMS.txt` | SHA-256 checksums of the files above, also in [release/SHA256SUMS.txt](release/SHA256SUMS.txt) |
+
+The vendor's original image (`B210-Kintex-7_FPGA-image_Vivado2024.1.zip`, FPGA image V2.0) is on OpenSourceSDRLab's own repository.
 
 Check a download with `shasum -a 256 -c SHA256SUMS.txt` (macOS / Linux) or `certutil -hashfile <file> SHA256` (Windows).
 

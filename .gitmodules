@@ -1,0 +1,4 @@
+[submodule "uhd"]
+	path = uhd
+	url = git@github.com:xlfe/uhd.git
+	branch = B210-Kintex7-SWAAR
