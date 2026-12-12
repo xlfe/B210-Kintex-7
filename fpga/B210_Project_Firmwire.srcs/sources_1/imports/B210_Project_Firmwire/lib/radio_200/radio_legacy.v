@@ -47,6 +47,13 @@ module radio_legacy
    input [63:0] reference_period_word, input reference_healthy,
    input [2:0] pps_auto_status, output pps_auto_request,
    input bus_clk, input bus_rst,
+   output [23:0] capability_iq,
+   output [63:0] capability_tick,
+   output [40:0] capability_write,
+   output capability_requested,
+   input [63:0] capability_status,
+   input [191:0] mixed_lane_status,
+   input [63:0] board_dna,
    input spectrum_lease,
    output [23:0] narrowband_iq,
    output [63:0] narrowband_tick,
@@ -406,6 +413,7 @@ generate
 
       reg [63:0] user_readback;
       assign rb_data_user = user_readback;
+      assign capability_write = {set_stb_user, set_addr_user, set_data_user};
       always @* begin
          case(rb_addr_user)
             8'd0 : user_readback <= {user_reg_1_value, user_reg_0_value};
@@ -433,7 +441,12 @@ generate
             8'd24 : user_readback <= {62'd0, cic_compensation_active, cic_compensation_enable};
             8'd25 : user_readback <= {62'd0, wideband_active, wideband_enable};
             8'd26 : user_readback <= {spectrum_tag, 29'd0, spectrum_fault, spectrum_enabled, spectrum_requested};
+            8'd254 : user_readback <= board_dna;
             8'd27 : user_readback <= {32'd0, spectrum_dropped};
+            8'd28 : user_readback <= capability_status;
+            8'd29 : user_readback <= mixed_lane_status[0 +: 64];
+            8'd30 : user_readback <= mixed_lane_status[64 +: 64];
+            8'd31 : user_readback <= mixed_lane_status[128 +: 64];
             default : user_readback <= B210_NARROWBAND && rb_addr_user[7:4] == 2 ?
                 narrowband_readback : extension_readback;
          endcase
@@ -441,6 +454,7 @@ generate
 
    end else begin    //for USER_SETTINGS == 1
       assign narrowband_write = 0;
+      assign capability_write = 0;
       assign narrowband_slot = 0;
       assign rb_data_user = 64'd0;
       assign rx_cic_round = 1'b0;
@@ -687,7 +701,7 @@ endgenerate
    assign narrowband_tick = B210_NARROWBAND ? vita_time : 64'd0;
 
    generate
-      if (B210_EXTENSION && B210_SPECTRUM && USER_SETTINGS) begin : gen_spectrum
+      if (1'b0) begin : gen_spectrum
          b210_spectrum_radio spectrum
            (.bus_clk(bus_clk), .bus_reset(bus_rst), .lease(spectrum_lease),
             .radio_clk(radio_clk), .requested(spectrum_requested),
@@ -705,6 +719,10 @@ endgenerate
                  spectrum_bin_valid, spectrum_mean, spectrum_peak} = 0;
       end
    endgenerate
+
+   assign capability_iq = {rx_fe[31:20], rx_fe[15:4]};
+   assign capability_tick = vita_time;
+   assign capability_requested = spectrum_requested;
 
    ddc_chain #(.BASE(SR_RX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_DECIM(NEW_HB_DECIM), .DEVICE(DEVICE),
               .CIC_COMPENSATION(B210_CIC_COMPENSATION), .WIDEBAND_RX(B210_WIDEBAND_RX)) ddc_chain

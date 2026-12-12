@@ -116,6 +116,33 @@ Design notes: [C2a](docs/SDR-C2a-fpga-spectrum.md),
 [C2c](docs/SDR-C2c-narrowband.md),
 [integration](docs/SDR-D4-C2c-integration.md).
 
+### 5. Capability mode, GPIF timing fix, SC12 fix and direct start
+
+- **Capability mode.** The FPGA reduces the data so the host never
+  needs full-rate IQ:
+  - a configurable spectrum on both radios: 512 to 4,096 points,
+    averaging, mean or peak hold, dB output and a zoom mode;
+  - eight narrowband lanes with mixed rates from 2 MS/s to 50 kS/s,
+    retuned at run time without disturbing each other;
+  - all lanes packed into one packet per 80 µs window, with buffering
+    for several milliseconds of host pauses.
+
+  A typical configuration sends about 22 MB/s in place of 224 MB/s.
+- **GPIF timing fix.** The FPGA-to-USB-controller clock now sits in the
+  middle of its timing window. The vendor setting sat at the edge and
+  silently corrupted received data bit 6.
+- **SC12 packer fix.** Positive full-scale samples in every second
+  position were clipped to half scale in the 12-bit wire format.
+- **Direct start at 56 MHz.** The original narrowband receivers, which
+  broke a direct UHD start, are replaced.
+- **FPGA DNA readback.** Each board's FPGA identity is readable.
+
+This is the source of the released capability image. To rebuild it
+and check the hash, see [release/mixed-n8](release/mixed-n8/README.md).
+
+Evidence: [capability mode](docs/evidence/5-capability.md). Design
+note: [capability mode](docs/SDR-capability-mode.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>

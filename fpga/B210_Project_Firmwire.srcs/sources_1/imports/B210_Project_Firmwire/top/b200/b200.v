@@ -139,13 +139,26 @@ module b200 (
     ///////////////////////////////////////////////////////////////////////
     wire bus_clk, gpif_clk, radio_clk;
     wire locked;
+    wire ifclk_fixed;
+    wire spectrum_ref, spectrum_fast_raw, spectrum_fast_clk, spectrum_fast_rst;
+    wire spectrum_feedback_raw, spectrum_feedback, spectrum_locked;
+    MMCME2_BASE #(
+        .CLKIN1_PERIOD(25.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(28.0),
+        .CLKOUT0_DIVIDE_F(5.0)
+    ) spectrum_clock (
+        .CLKIN1(spectrum_ref), .CLKFBIN(spectrum_feedback),
+        .CLKFBOUT(spectrum_feedback_raw), .CLKOUT0(spectrum_fast_raw),
+        .RST(reset_global | !locked), .PWRDWN(1'b0), .LOCKED(spectrum_locked)
+    );
+    BUFG spectrum_fb_buffer (.I(spectrum_feedback_raw), .O(spectrum_feedback));
+    BUFG spectrum_fast_buffer (.I(spectrum_fast_raw), .O(spectrum_fast_clk));
     b200_clk_gen gen_clks
     (
         .clk_in1_p(codec_main_clk_p), 
         .clk_in1_n(codec_main_clk_n),
-        .CLK_OUT1_40_int(), 
+        .CLK_OUT1_40_int(spectrum_ref), 
         .CLK_OUT2_100_gpif(gpif_clk), 
-        .CLK_OUT3_100_bus(),
+        .CLK_OUT3_100_bus(ifclk_fixed),
         .reset(reset_global), 
         .locked(locked)
     );
@@ -188,7 +201,7 @@ module b200 (
     ODDR_U
     (
         .Q(IFCLK),   // 1-bit DDR output data
-        .C(gpif_clk), // 1-bit clock input
+        .C(ifclk_fixed), // 1-bit clock input
         .CE(1'b1),      // 1-bit clock enable input
         .D1(1'b1),      // 1-bit data input (associated with C0)
         .D2(1'b0),      // 1-bit data input (associated with C1)
@@ -202,6 +215,9 @@ module b200 (
     wire gpif_rst, bus_rst, radio_rst;
     reset_sync gpif_sync(.clk(gpif_clk), .reset_in(!clocks_ready), .reset_out(gpif_rst));
     reset_sync bus_sync(.clk(bus_clk), .reset_in(!clocks_ready), .reset_out(bus_rst));
+    capability_spectrum_fast_reset spectrum_fast_reset (
+      .clk(spectrum_fast_clk), .clocks_ready(clocks_ready), .spectrum_locked(spectrum_locked),
+      .reset(spectrum_fast_rst));
     reset_sync radio_sync(.clk(radio_clk), .reset_in(!clocks_ready), .reset_out(radio_rst));
 
 
@@ -325,6 +341,7 @@ module b200 (
       .resp_tdata(resp_tdata), .resp_tlast(resp_tlast),  .resp_tvalid(resp_tvalid), .resp_tready(resp_tready),
 
       .radio_clk(radio_clk), .radio_rst(radio_rst),
+      .spectrum_fast_clk(spectrum_fast_clk), .spectrum_fast_rst(spectrum_fast_rst),
       .rx0(rx_data0), .rx1(rx_data1),
       .tx0(tx_data0), .tx1(tx_data1),
       .fe0_gpio_out(radio0_gpio), .fe1_gpio_out(radio1_gpio),

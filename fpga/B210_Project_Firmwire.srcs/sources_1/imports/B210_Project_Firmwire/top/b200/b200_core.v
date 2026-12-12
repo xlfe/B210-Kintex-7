@@ -41,6 +41,7 @@ module b200_core
     ////////////////////////////////////////////////////////////////////
     input 	  radio_clk,
     input 	  radio_rst,
+    input spectrum_fast_clk, spectrum_fast_rst,
 
     input [31:0]  rx0, input [31:0] rx1,
     output [31:0] tx0, output [31:0] tx1,
@@ -284,6 +285,13 @@ module b200_core
     wire probe_last, probe_ready, spectrum_last, spectrum_ready, spectrum_valid;
     wire [1:0] spectrum_report_valid, spectrum_report_ready, spectrum_bin_valid, spectrum_bin_ready;
     wire [195:0] spectrum_meta;
+    wire [47:0] capability_iq;
+    wire [127:0] capability_tick, capability_status;
+    wire [81:0] capability_write;
+    wire [1:0] capability_requested;
+    wire capability_lease;
+    xpm_cdc_single #(.DEST_SYNC_FF(2), .SRC_INPUT_REG(1)) capability_lease_sync (
+      .src_clk(bus_clk), .src_in(ext_active), .dest_clk(radio_clk), .dest_out(capability_lease));
     wire [63:0] spectrum_sequence, spectrum_report_dropped;
     wire [75:0] spectrum_mean, spectrum_peak;
     wire merged_rx_last, merged_rx_valid, merged_rx_ready;
@@ -305,32 +313,44 @@ module b200_core
       .out_data(probe_data), .out_last(probe_last),
       .out_valid(probe_valid), .out_ready(probe_ready));
 
-    b210_spectrum_bus spectrum
-     (.clk(bus_clk), .reset(bus_rst), .enabled(ext_active),
-      .report_valid(spectrum_report_valid), .report_ready(spectrum_report_ready),
-      .report_meta(spectrum_meta), .report_sequence(spectrum_sequence),
-      .report_dropped(spectrum_report_dropped),
-      .bin_valid(spectrum_bin_valid), .bin_ready(spectrum_bin_ready),
-      .bin_mean(spectrum_mean), .bin_peak(spectrum_peak),
-      .busy(spectrum_busy), .out_data(spectrum_data), .out_last(spectrum_last),
-      .out_valid(spectrum_valid), .out_ready(spectrum_ready));
+    assign spectrum_busy = feature_valid;
 
-    b210_narrowband_radio narrowband
-     (.radio_clk(radio_clk), .radio_rst(radio_rst), .bus_clk(bus_clk), .bus_rst(bus_rst),
-      .lease(ext_active), .adc(narrowband_adc), .tick(narrowband_tick),
-      .settings_write(narrowband_write), .settings_slot(narrowband_slot),
-      .settings_readback(narrowband_readback), .busy(narrowband_busy),
+    wire [191:0] mixed_lane_status;
+    assign narrowband_readback = 64'd0;
+    assign narrowband_busy = narrowband_valid;
+    capability_mixed_lane_to_c0 mixed_lanes (
+      .radio_clk(radio_clk), .radio_rst(radio_rst),
+      .fast_clk(spectrum_fast_clk), .fast_rst(spectrum_fast_rst),
+      .bus_clk(bus_clk), .bus_rst(bus_rst),
+      .lease(ext_active), .radio_lease(capability_lease),
+      .iq(capability_iq[23:0]), .tick(capability_tick[63:0]),
+      .settings_write(capability_write[40:0]), .settings_readback(mixed_lane_status),
       .out_data(narrowband_data), .out_last(narrowband_last),
       .out_valid(narrowband_valid), .out_ready(narrowband_ready));
 
-    b210_rx_extension_mux #(.ROUND_ROBIN(1)) feature_sources
-     (.clk(bus_clk), .reset(bus_rst),
-      .stock_data(spectrum_data), .stock_last(spectrum_last),
-      .stock_valid(spectrum_valid), .stock_ready(spectrum_ready),
-      .extension_data(narrowband_data), .extension_last(narrowband_last),
-      .extension_valid(narrowband_valid), .extension_ready(narrowband_ready),
-      .out_data(feature_data), .out_last(feature_last),
-      .out_valid(feature_valid), .out_ready(feature_ready));
+    capability_spectrum_pair_to_c0 #(.ENABLE_ZOOM(1), .USER_SETTINGS(1)) feature_sources (
+      .radio_clk({2{radio_clk}}), .radio_reset({2{radio_rst}}),
+      .bus_clk(bus_clk), .bus_reset(bus_rst),
+      .fast_clk(spectrum_fast_clk), .fast_reset(spectrum_fast_rst), .phase_step(64'd0),
+      .enable(capability_requested & {2{capability_lease}}),
+      .user_write({capability_write[81], capability_write[40]}),
+      .user_address({capability_write[80:73], capability_write[39:32]}),
+      .user_data({capability_write[72:41], capability_write[31:0]}),
+      .settings_status(capability_status), .settings_pending(), .settings_rejected(),
+      .config_valid(2'd0), .config_fft(4'd0), .config_zoom(4'd0),
+      .config_averages(32'd0), .config_period_ticks(64'd0),
+      .config_hann(2'd0), .config_wide_codes(2'd0), .config_peak(2'd0),
+      .config_mean_offset_q16(52'd0), .config_peak_offset_q16(52'd0), .peak_reset_request(2'd0),
+      .config_ready(), .config_error(), .active_zoom(), .epoch(),
+      .sample_valid({2{!radio_rst}}), .sample_tick(capability_tick),
+      .sample_i({capability_iq[47:36], capability_iq[23:12]}),
+      .sample_q({capability_iq[35:24], capability_iq[11:0]}),
+      .zoom_input_overflow(), .zoom_fast_overflow(),
+      .ordinary_data(64'd0), .ordinary_valid(1'b0), .ordinary_last(1'b0), .ordinary_ready(),
+      .narrowband_data(narrowband_data), .narrowband_valid(narrowband_valid),
+      .narrowband_last(narrowband_last), .narrowband_ready(narrowband_ready),
+      .out_data(feature_data), .out_valid(feature_valid), .out_last(feature_last), .out_ready(feature_ready)
+    );
 
     b210_rx_extension_mux extension_sources
      (.clk(bus_clk), .reset(bus_rst),
@@ -394,6 +414,11 @@ module b200_core
    localparam [63:0] B210_BUILD_ID = 64'd0;
 `endif
 
+   wire [63:0] board_dna;
+   b210_board_dna board_identity (
+      .clk(radio_clk), .reset(radio_rst), .readback(board_dna)
+   );
+
    radio_legacy #(
       .RADIO_FIFO_SIZE(RADIO_FIFO_SIZE),
       .SAMPLE_FIFO_SIZE(SAMPLE_FIFO_SIZE),
@@ -406,16 +431,23 @@ module b200_core
       .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
       .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
       .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1), .B210_SPECTRUM(1),
-      .B210_PPS_AUTO_OWNER(1), .B210_NARROWBAND(1),
+      .B210_PPS_AUTO_OWNER(1), .B210_NARROWBAND(0),
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_0 (
+      .board_dna(board_dna),
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx0), .tx(tx0), .pps(pps), .time_sync(time_sync_r),
       .narrowband_iq(narrowband_adc), .narrowband_tick(narrowband_tick),
       .narrowband_write(narrowband_write), .narrowband_slot(narrowband_slot),
       .narrowband_readback(narrowband_readback),
       .spectrum_lease(ext_active),
+      .capability_iq(capability_iq[0 +: 24]),
+      .capability_tick(capability_tick[0 +: 64]),
+      .capability_write(capability_write[0 +: 41]),
+      .capability_requested(capability_requested[0]),
+      .capability_status(capability_status[0 +: 64]),
+      .mixed_lane_status(mixed_lane_status),
       .spectrum_report_valid(spectrum_report_valid[0]), .spectrum_report_ready(spectrum_report_ready[0]),
       .spectrum_meta(spectrum_meta[97:0]), .spectrum_sequence(spectrum_sequence[31:0]),
       .spectrum_report_dropped(spectrum_report_dropped[31:0]),
@@ -459,9 +491,16 @@ module b200_core
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_1 (
+      .board_dna(board_dna),
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx1), .tx(tx1), .pps(pps), .time_sync(time_sync_r),
       .spectrum_lease(ext_active),
+      .capability_iq(capability_iq[24 +: 24]),
+      .capability_tick(capability_tick[64 +: 64]),
+      .capability_write(capability_write[41 +: 41]),
+      .capability_requested(capability_requested[1]),
+      .capability_status(capability_status[64 +: 64]),
+      .mixed_lane_status(192'd0),
       .spectrum_report_valid(spectrum_report_valid[1]), .spectrum_report_ready(spectrum_report_ready[1]),
       .spectrum_meta(spectrum_meta[195:98]), .spectrum_sequence(spectrum_sequence[63:32]),
       .spectrum_report_dropped(spectrum_report_dropped[63:32]),
@@ -481,6 +520,8 @@ module b200_core
    );
 `else
     assign radio_st = 8'h1;
+    assign {capability_iq[47:24], capability_tick[127:64], capability_write[81:41],
+            capability_requested[1]} = 0;
     assign {spectrum_report_valid[1], spectrum_meta[195:98], spectrum_sequence[63:32],
             spectrum_report_dropped[63:32], spectrum_bin_valid[1],
             spectrum_mean[75:38], spectrum_peak[75:38]} = 0;
@@ -551,3 +592,34 @@ module b200_core
    );
 
 endmodule // b200_core
+
+// SPDX-License-Identifier: LGPL-3.0-or-later
+module b210_board_dna (
+    input wire clk,
+    input wire reset,
+    output wire [63:0] readback
+);
+    localparam [5:0] LOAD = 6'd0, DONE = 6'd58;
+    reg [5:0] step;
+    reg [56:0] dna;
+    wire dout;
+
+    DNA_PORT identity (
+        .CLK(clk), .DIN(1'b0), .DOUT(dout),
+        .READ(!reset && step == LOAD),
+        .SHIFT(!reset && step != LOAD && step != DONE)
+    );
+
+    always @(posedge clk) begin
+        if (reset) begin
+            step <= LOAD;
+            dna <= 57'd0;
+        end else if (step != DONE) begin
+            step <= step + 1'b1;
+            if (step != LOAD)
+                dna <= {dna[55:0], dout};
+        end
+    end
+
+    assign readback = step == DONE ? {7'h56, dna} : 64'd0;
+endmodule
