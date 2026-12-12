@@ -11,14 +11,14 @@ module SRLC32E #(parameter [31:0] INIT = 0) (
   assign Q31 = values[31];
 endmodule
 
-module b210_gnss_tb;
+module b210_gnss_tb #(parameter GPS_NMEA_GP_ALIAS = 0);
   reg clk = 0, rst = 1, pin_rx = 1;
   always #5 clk = ~clk;
   wire uart_rx;
   synchronizer #(.INITIAL_VAL(1'b1)) input_sync
     (.clk(clk), .rst(rst), .in(pin_rx), .out(uart_rx));
 
-  b200_core #(.GPS_RX_CLKDIV(16'd2604)) core
+  b200_core #(.GPS_RX_CLKDIV(16'd2604), .GPS_NMEA_GP_ALIAS(GPS_NMEA_GP_ALIAS)) core
     (.bus_clk(clk), .bus_rst(rst), .rxd(uart_rx));
 
   reg ctrl_valid = 0, ctrl_last = 0, setting_strobe = 0;

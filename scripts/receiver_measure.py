@@ -19,6 +19,7 @@ CONDITIONS = (
     "device_channel", "master_clock_rate_hz", "automatic_gain_control_requested",
     "dc_tracking_requested",
     "analogue_bandwidth_hz", "clock_source", "device_serial", "antenna", "stimulus_id",
+    "time_source",
 )
 
 
@@ -123,7 +124,7 @@ def measure_cic_pairs(root, channel):
     }, paths
 
 
-def tone_amplitude(path, metadata, channel, offset_hz):
+def tone_phasor(path, metadata, channel, offset_hz):
     rate = metadata["sample_rate_hz"]
     count = metadata["sample_count"]
     if not 0 < abs(offset_hz) < rate / 2 or count * abs(offset_hz) < rate:
@@ -137,9 +138,12 @@ def tone_amplitude(path, metadata, channel, offset_hz):
         sum_correlation += np.vdot(tone, samples)
     # Fit the complex tone and a constant offset jointly. This avoids
     # leaking static DC into a tone estimate for a non-integer cycle count.
-    amplitude = abs((sum_correlation - sum_tone.conjugate() * sum_iq / count)
-                    / (count - abs(sum_tone) ** 2 / count))
-    return amplitude
+    return ((sum_correlation - sum_tone.conjugate() * sum_iq / count)
+            / (count - abs(sum_tone) ** 2 / count))
+
+
+def tone_amplitude(path, metadata, channel, offset_hz):
+    return abs(tone_phasor(path, metadata, channel, offset_hz))
 
 
 def measure_sweep(spec_path, channel):

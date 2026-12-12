@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
-module b210_rx_extension_mux (
+module b210_rx_extension_mux #(parameter ROUND_ROBIN = 0) (
     input wire clk,
     input wire reset,
     input wire [63:0] stock_data,
@@ -17,7 +17,9 @@ module b210_rx_extension_mux (
 );
     reg locked;
     reg locked_extension;
-    wire select_extension = locked ? locked_extension : !stock_valid;
+    reg prefer_extension;
+    wire select_extension = locked ? locked_extension :
+        !stock_valid || (ROUND_ROBIN && prefer_extension && extension_valid);
 
     assign out_data = select_extension ? extension_data : stock_data;
     assign out_last = select_extension ? extension_last : stock_last;
@@ -29,10 +31,13 @@ module b210_rx_extension_mux (
         if (reset) begin
             locked <= 1'b0;
             locked_extension <= 1'b0;
+            prefer_extension <= 1'b0;
         end else if (out_valid) begin
             // Retain the selected source on a stall, including the first beat.
             locked <= !(out_ready && out_last);
             locked_extension <= select_extension;
+            if (out_ready && out_last)
+                prefer_extension <= !select_extension;
         end
     end
 endmodule

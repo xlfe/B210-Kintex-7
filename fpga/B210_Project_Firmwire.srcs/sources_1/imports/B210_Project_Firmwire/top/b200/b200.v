@@ -316,7 +316,7 @@ module b200 (
    synchronizer #(.INITIAL_VAL(1'b1)) gps_uart_input_sync
      (.clk(bus_clk), .rst(bus_rst), .in(gps_txd), .out(gps_rxd_sync));
 
-   b200_core #(.EXTRA_BUFF_SIZE(12), .GPS_RX_CLKDIV(16'd2604)) b200_core
+   b200_core #(.EXTRA_BUFF_SIZE(12), .GPS_RX_CLKDIV(16'd2604), .GPS_NMEA_GP_ALIAS(1)) b200_core
    (
       .bus_clk(bus_clk), .bus_rst(bus_rst),
       .tx_tdata(tx_tdata), .tx_tlast(tx_tlast), .tx_tvalid(tx_tvalid), .tx_tready(tx_tready),

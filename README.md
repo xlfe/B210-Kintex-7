@@ -92,6 +92,30 @@ Design notes: [F4a](docs/SDR-F4a-gnss-uart.md),
 [C1a](docs/SDR-C1a-gnss-clock.md),
 [C1b](docs/SDR-C1b-frequency-correction.md).
 
+### 4. FPGA spectrum, survey sweep and the first narrowband receivers
+
+- **FPGA spectrum (C2a).** A windowed 1,024-point FFT on each radio's
+  pre-DDC samples, with averaging and peak hold, sent as timestamped
+  reports over the C0 stream. The host sees the full span whatever its
+  load.
+- **Survey sweep (C2b).** Host tools step the tuner and stitch tagged
+  spectrum frames into an occupancy map over a wide range.
+- **Eight narrowband receivers (C2c).** Independent digital
+  down-converters with their own frequency, decimation and timestamped
+  stream.
+- **GNSS sentence translation.** GN talker sentences are translated to
+  GP with regenerated checksums, so UHD's GPS parser accepts them.
+
+Known issue in this commit: the eight C2c receivers break a direct UHD
+start at a 56 MHz master clock, and a stepped start from 16 MHz is
+needed. Commit 5 replaces these receivers and removes the problem.
+
+Evidence: [spectrum and narrowband](docs/evidence/4-spectrum-narrowband.md).
+Design notes: [C2a](docs/SDR-C2a-fpga-spectrum.md),
+[C2b](docs/SDR-C2b-survey.md),
+[C2c](docs/SDR-C2c-narrowband.md),
+[integration](docs/SDR-D4-C2c-integration.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>

@@ -1,4 +1,4 @@
-"""Capture one B210 RX channel with UHD timestamps and an IQ sidecar."""
+"""Capture one or two B210 RX channels with UHD timestamps and an IQ sidecar."""
 
 import argparse
 import math
@@ -17,22 +17,29 @@ from gnss_clock_measure import REFERENCE_CLOCK_CAPABILITY, measure_device_clocks
 from offline_measure import fingerprint, save_json
 
 
-def receive(stream, types, output, count, rate):
-    buffer = np.empty((1, min(count, 65536)), dtype="<c8")
+def receive(stream, types, output, count, rate, *, start_time=None, first_timeout=1.0, channels=1):
+    capacity = min(count, 65536)
+    buffer = np.empty(channels * capacity, dtype="<c8")
     metadata = types.RXMetadata()
     command = types.StreamCMD(types.StreamMode.start_cont)
-    command.stream_now = True
+    command.stream_now = start_time is None
+    if start_time is not None:
+        command.time_spec = types.TimeSpec(start_time)
     stored = 0
+    first_tick = None
     expected = None
     gaps = []
     events = []
     errors = []
-    no_progress = time.monotonic() + 5
+    no_progress = time.monotonic() + first_timeout + 4
     try:
         stream.issue_stream_cmd(command)
         while stored < count:
-            block = buffer[:, :min(count - stored, buffer.shape[1])]
-            received = stream.recv(block, metadata, 1.0)
+            limit = min(count - stored, capacity)
+            block = buffer[:channels * limit].reshape(channels, limit)
+            received = stream.recv(block, metadata, first_timeout if stored == 0 else 1.0)
+            if not 0 <= received <= limit:
+                raise RuntimeError(f"Invalid UHD receive count at sample {stored}: {received}")
             code = metadata.error_code
             if code == types.RXMetadataErrorCode.overflow:
                 events.append({
@@ -48,7 +55,9 @@ def receive(stream, types, output, count, rate):
             if not metadata.has_time_spec:
                 raise RuntimeError(f"Missing UHD timestamp at sample {stored}")
             tick = metadata.time_spec.to_ticks(rate)
-            block[0, :received].tofile(output)
+            block[:, :received].T.tofile(output)
+            if first_tick is None:
+                first_tick = tick
             if expected is not None and tick != expected:
                 gaps.append(stored)
             expected = tick + received
@@ -63,15 +72,26 @@ def receive(stream, types, output, count, rate):
             errors.append(f"UHD stop failed: {error}")
     return {
         "sample_count": stored, "requested_sample_count": count,
+        "first_device_sample_tick": first_tick,
         "discontinuities": gaps, "overflow_events": events, "capture_errors": errors,
     }
 
 
 def capture_one(radio, uhd, stream_args, destination, sidecar, count, rate,
-                *, adc=None, identity=None):
+                *, adc=None, identity=None, stream=None, start_time=None, first_timeout=1.0, channels=1):
     destination.mkdir()
-    stream = radio.get_rx_stream(stream_args)
+    if stream is None:
+        stream = radio.get_rx_stream(stream_args)
     sidecar = dict(sidecar)
+    if callable(getattr(type(stream), "get_stream_info", None)):
+        sidecar["rx_stream_info"] = []
+        for index, device_channel in enumerate(stream_args.channels):
+            entry = {"stream_index": index, "device_channel": device_channel}
+            try:
+                entry["info"] = stream.get_stream_info(index).to_dict()
+            except (RuntimeError, ValueError) as error:
+                entry["error"] = str(error)
+            sidecar["rx_stream_info"].append(entry)
     if adc is not None:
         configure_adc_monitor(adc, "off")
         configure_adc_monitor(adc, "clear")
@@ -80,7 +100,8 @@ def capture_one(radio, uhd, stream_args, destination, sidecar, count, rate,
         if adc is not None:
             configure_adc_monitor(adc, "on")
         with (destination / "capture.iq").open("xb") as output:
-            result = receive(stream, uhd.types, output, count, rate)
+            result = receive(stream, uhd.types, output, count, rate, start_time=start_time,
+                             first_timeout=first_timeout, channels=channels)
     finally:
         if adc is not None:
             try:
@@ -126,6 +147,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new directory for capture.iq and capture.json")
     parser.add_argument("--fpga", required=True, type=Path, help="decompressed B210 image")
+    parser.add_argument("--fx3", type=Path, help="explicit B2xx FX3 firmware image")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--stimulus-id", required=True)
     parser.add_argument("--samples", type=int, required=True)
@@ -134,9 +156,14 @@ def main():
     parser.add_argument("--lo-offset", type=float, help="request an RF LO offset in Hz")
     parser.add_argument("--gain", type=float, required=True)
     parser.add_argument("--bandwidth", type=float, required=True)
-    parser.add_argument("--channel", type=int, choices=(0, 1), default=0)
+    channel_group = parser.add_mutually_exclusive_group()
+    channel_group.add_argument("--channel", type=int, choices=(0, 1), default=0)
+    channel_group.add_argument("--dual-channel", action="store_true",
+                               help="record both RX channels interleaved in order 0, 1")
     parser.add_argument("--antenna", default="RX2")
     parser.add_argument("--clock", default="internal")
+    parser.add_argument("--time-source", help="UHD time source, e.g. external")
+    parser.add_argument("--start-time", type=float, help="scheduled start in UHD device seconds")
     parser.add_argument("--dc-tracking", choices=("default", "on", "off"), default="default",
                         help="UHD automatic RF frontend DC correction")
     parser.add_argument("--rx-cic-pairs", type=int, help="capture this many randomised vendor/RNE pairs")
@@ -175,6 +202,10 @@ def main():
     if len(expected_ids) > 1:
         parser.error("Extension controls must use the same running build ID")
     expected_id = next(iter(expected_ids), None)
+    if args.dual_channel and expected_id:
+        parser.error("Dual-channel capture currently requires stock RX settings without extension options")
+    if args.rx_cic_pairs is not None and args.start_time is not None:
+        parser.error("An absolute start time applies only to a single capture")
     if correction_id:
         if args.clock_correction_intervals < 2:
             parser.error("clock correction requires at least two PPS intervals")
@@ -188,22 +219,41 @@ def main():
         parser.error("Supply positive sample count, rate, frequency and bandwidth, and finite gain")
     if args.lo_offset is not None and not math.isfinite(args.lo_offset):
         parser.error("Supply a finite LO offset")
+    if args.start_time is not None and not math.isfinite(args.start_time):
+        parser.error("Supply a finite device start time")
     image = args.fpga.resolve()
-    if "," in str(image) or "," in args.serial:
-        parser.error("The FPGA path and serial must not contain commas")
+    if any("," in str(value) for value in (image, args.serial, args.fx3)):
+        parser.error("The FPGA path, FX3 path and serial must not contain commas")
     if args.output.exists():
         parser.error("Output directory already exists")
 
+    capture(args, expected_id=expected_id)
+
+
+def capture(args, *, expected_id="", radio=None):
     import uhd
 
+    wideband = getattr(args, "wideband_rx", None) is not None
+    pairs = getattr(args, "rx_cic_pairs", None)
+    adc_id = args.expect_adc_build_id
+    correction_id = args.clock_correction_build_id
+    image = args.fpga.resolve()
     image_hash = fingerprint(image)["sha256"]
     device_args = f"type=b200,serial={args.serial},fpga={image}"
+    fx3 = getattr(args, "fx3", None)
+    if fx3 is not None:
+        fx3 = fx3.resolve()
+        device_args += f",fw={fx3}"
+        fx3_hash = fingerprint(fx3)["sha256"]
     if expected_id:
         device_args += ",enable_user_regs"
     if wideband:
         device_args += ",master_clock_rate=56000000"
-    radio = uhd.usrp.MultiUSRP(device_args)
+    owns_radio = radio is None
+    if owns_radio:
+        radio = uhd.usrp.MultiUSRP(device_args)
     channel = args.channel
+    channels = [0, 1] if args.dual_channel else [channel]
     adc = None
     if expected_id:
         registers = radio.get_user_settings_iface(channel)
@@ -218,8 +268,13 @@ def main():
         if correction_id and not capabilities & REFERENCE_CLOCK_CAPABILITY:
             raise SystemExit("Image does not advertise GNSS clock measurement")
 
-    radio.set_clock_source(args.clock)
-    radio.set_rx_rate(args.rate, channel)
+    if owns_radio:
+        radio.set_clock_source(args.clock)
+        if args.time_source is not None:
+            radio.set_time_source(args.time_source)
+    for rx in channels:
+        radio.set_rx_rate(args.rate, rx)
+    tuning = {}
     correction = None
     if correction_id:
         measurement = measure_device_clocks(
@@ -233,16 +288,19 @@ def main():
         correction = {"build_id": expected_id, "measurement": measurement, "tuning": tune}
         rf_hz, dsp_hz = tune["nominal_rf_hz"], tune["nominal_dsp_hz"]
     else:
-        request = (uhd.types.TuneRequest(args.frequency) if args.lo_offset is None
-                   else uhd.types.TuneRequest(args.frequency, args.lo_offset))
-        tune = radio.set_rx_freq(request, channel)
-        rf_hz, dsp_hz = tune.actual_rf_freq, tune.actual_dsp_freq
-    radio.set_rx_agc(False, channel)
-    radio.set_rx_gain(args.gain, channel)
-    radio.set_rx_bandwidth(args.bandwidth, channel)
-    radio.set_rx_antenna(args.antenna, channel)
-    if args.dc_tracking != "default":
-        radio.set_rx_dc_offset(enb=args.dc_tracking == "on", chan=channel)
+        for rx in channels:
+            request = (uhd.types.TuneRequest(args.frequency) if args.lo_offset is None
+                       else uhd.types.TuneRequest(args.frequency, args.lo_offset))
+            tune = radio.set_rx_freq(request, rx)
+            tuning[rx] = (tune.actual_rf_freq, tune.actual_dsp_freq)
+        rf_hz, dsp_hz = tuning[channel]
+    for rx in channels:
+        radio.set_rx_agc(False, rx)
+        radio.set_rx_gain(args.gain, rx)
+        radio.set_rx_bandwidth(args.bandwidth, rx)
+        radio.set_rx_antenna(args.antenna, rx)
+        if args.dc_tracking != "default":
+            radio.set_rx_dc_offset(enb=args.dc_tracking == "on", chan=rx)
     rate = radio.get_rx_rate(channel)
     master_rate = radio.get_master_clock_rate()
     wideband_state = None
@@ -254,9 +312,23 @@ def main():
         if wideband_state["active"] != requested:
             raise SystemExit("Wideband mode did not take effect at the verified full sample rate")
     stream_args = uhd.usrp.StreamArgs("fc32", "sc16")
-    stream_args.channels = [channel]
+    stream_args.channels = channels
+    stream = radio.get_rx_stream(stream_args) if pairs is None else None
+    per_channel = None
+    if args.dual_channel:
+        per_channel = [{
+            "device_channel": rx, "sample_rate_hz": radio.get_rx_rate(rx),
+            "centre_frequency_hz": radio.get_rx_freq(rx),
+            "actual_rf_frequency_hz": tuning[rx][0], "actual_dsp_frequency_hz": tuning[rx][1],
+            "gain_db": radio.get_rx_gain(rx), "analogue_bandwidth_hz": radio.get_rx_bandwidth(rx),
+            "antenna": radio.get_rx_antenna(rx),
+        } for rx in channels]
+        for key in ("sample_rate_hz", "centre_frequency_hz", "actual_rf_frequency_hz",
+                    "actual_dsp_frequency_hz"):
+            if per_channel[0][key] != per_channel[1][key]:
+                raise SystemExit(f"Dual-channel receive readbacks differ in {key}")
     sidecar = {
-        "format": "cf32", "byte_order": "little", "iq_order": "IQ", "channels": 1,
+        "format": "cf32", "byte_order": "little", "iq_order": "IQ", "channels": len(channels),
         "device_channel": channel, "sample_rate_hz": rate,
         "full_scale": 1.0, "origin": "hardware", "centre_frequency_hz": radio.get_rx_freq(channel),
         "actual_rf_frequency_hz": rf_hz, "actual_dsp_frequency_hz": dsp_hz,
@@ -267,6 +339,11 @@ def main():
         "fpga_sha256": image_hash, "device_serial": args.serial,
         "antenna": radio.get_rx_antenna(channel), "stimulus_id": args.stimulus_id,
     }
+    if fx3 is not None:
+        sidecar["fx3_requested_sha256"] = fx3_hash
+    if per_channel is not None:
+        sidecar["device_channels"] = channels
+        sidecar["rx_channel_settings"] = per_channel
     if args.lo_offset is not None:
         sidecar["lo_offset_requested_hz"] = args.lo_offset
     if correction is not None:
@@ -278,12 +355,23 @@ def main():
             "added_pipeline_radio_clocks": 7 if wideband_state["active"] else 0,
             "group_delay_output_samples": 16 if wideband_state["active"] else 0,
         }
-    if args.rx_cic_pairs is None:
+    if args.time_source is not None:
+        sidecar["time_source"] = radio.get_time_source()
+    first_timeout = 1.0
+    if args.start_time is not None:
+        delay = args.start_time - radio.get_time_now().get_real_secs()
+        if delay <= 0:
+            raise ValueError("Scheduled RX start must be in the future")
+        first_timeout = delay + 1.0
+        sidecar["device_start_seconds"] = args.start_time
+    if pairs is None:
         capture_one(radio, uhd, stream_args, args.output, sidecar, args.samples, rate,
-                    adc=adc, identity=identity if adc is not None else None)
+                    adc=adc, identity=identity if adc is not None else None,
+                    stream=stream, start_time=args.start_time, first_timeout=first_timeout,
+                    channels=len(channels))
     else:
         capture_cic_pairs(radio, uhd, stream_args, args.output, sidecar, args.samples, rate,
-                          registers, identity, args.rx_cic_pairs, args.rx_cic_seed, adc=adc)
+                          registers, identity, pairs, args.rx_cic_seed, adc=adc)
 
 
 if __name__ == "__main__":

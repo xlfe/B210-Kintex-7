@@ -20,6 +20,7 @@ module b200_core
     parameter DEMUX_SID_MASK = 8'hf0,
     parameter EXTRA_BUFF_SIZE = 0,
     parameter [15:0] GPS_RX_CLKDIV = 0,
+    parameter GPS_NMEA_GP_ALIAS = 0,
     parameter RADIO_FIFO_SIZE = 11,
     parameter SAMPLE_FIFO_SIZE = 11
 )
@@ -175,7 +176,8 @@ module b200_core
         .o_tdata({u0i_ctrl_tlast, u0i_ctrl_tdata}), .o_tvalid(u0i_ctrl_tvalid), .o_tready(u0i_ctrl_tready), .occupied()
     );
 
-    cvita_uart #(.SIZE(7), .FIXED_RX_CLKDIV(GPS_RX_CLKDIV)) uart
+    cvita_uart #(.SIZE(7), .FIXED_RX_CLKDIV(GPS_RX_CLKDIV),
+                 .NMEA_GP_ALIAS(GPS_NMEA_GP_ALIAS)) uart
     (
         .clk(bus_clk), .rst(bus_rst), .rxd(rxd), .txd(txd),
         .i_tdata(u0i_ctrl_tdata), .i_tlast(u0i_ctrl_tlast), .i_tvalid(u0i_ctrl_tvalid), .i_tready(u0i_ctrl_tready),
@@ -196,7 +198,7 @@ module b200_core
     wire [7:0] radio_st;
 
     wire [2:0] rb_addr;
-    wire ext_active, ext_valid;
+    wire ext_active, ext_valid, probe_valid, spectrum_busy, narrowband_busy;
     wire [31:0] ext_dropped;
     reg [63:0] rb_data;
 
@@ -252,7 +254,7 @@ module b200_core
        3'd1 : rb_data <= { 32'b0, spi_readback };
        3'd2 : rb_data <= { 16'b0, radio_st, gpsdo_st, rb_misc };
        3'd3 : rb_data <= { 30'h0, lock_state_r };
-       3'd4 : rb_data <= { 30'h10cc0000, ext_valid, ext_active, ext_dropped };
+       3'd4 : rb_data <= { 30'h10cc0000, probe_valid || spectrum_busy || narrowband_busy, ext_active, ext_dropped };
        default : rb_data <= 64'd0;
      endcase // case (rb_addr)
 
@@ -273,6 +275,17 @@ module b200_core
 
     wire [63:0] ext_data, merged_rx_data;
     wire ext_last, ext_ready;
+    wire [63:0] probe_data, spectrum_data, narrowband_data, feature_data;
+    wire narrowband_last, narrowband_valid, narrowband_ready, feature_last, feature_valid, feature_ready;
+    wire [23:0] narrowband_adc;
+    wire [63:0] narrowband_tick, narrowband_readback;
+    wire [40:0] narrowband_write;
+    wire [7:0] narrowband_slot;
+    wire probe_last, probe_ready, spectrum_last, spectrum_ready, spectrum_valid;
+    wire [1:0] spectrum_report_valid, spectrum_report_ready, spectrum_bin_valid, spectrum_bin_ready;
+    wire [195:0] spectrum_meta;
+    wire [63:0] spectrum_sequence, spectrum_report_dropped;
+    wire [75:0] spectrum_mean, spectrum_peak;
     wire merged_rx_last, merged_rx_valid, merged_rx_ready;
     wire ext_lease_write = set_stb && set_addr == SR_CORE_EXT_LEASE;
     reg [63:0] ext_bus_ticks;
@@ -289,6 +302,42 @@ module b200_core
       .event_valid(set_stb && set_addr == SR_CORE_EXT_EVENT),
       .event_timestamp(ext_bus_ticks), .event_payload(set_data),
       .active(ext_active), .dropped(ext_dropped),
+      .out_data(probe_data), .out_last(probe_last),
+      .out_valid(probe_valid), .out_ready(probe_ready));
+
+    b210_spectrum_bus spectrum
+     (.clk(bus_clk), .reset(bus_rst), .enabled(ext_active),
+      .report_valid(spectrum_report_valid), .report_ready(spectrum_report_ready),
+      .report_meta(spectrum_meta), .report_sequence(spectrum_sequence),
+      .report_dropped(spectrum_report_dropped),
+      .bin_valid(spectrum_bin_valid), .bin_ready(spectrum_bin_ready),
+      .bin_mean(spectrum_mean), .bin_peak(spectrum_peak),
+      .busy(spectrum_busy), .out_data(spectrum_data), .out_last(spectrum_last),
+      .out_valid(spectrum_valid), .out_ready(spectrum_ready));
+
+    b210_narrowband_radio narrowband
+     (.radio_clk(radio_clk), .radio_rst(radio_rst), .bus_clk(bus_clk), .bus_rst(bus_rst),
+      .lease(ext_active), .adc(narrowband_adc), .tick(narrowband_tick),
+      .settings_write(narrowband_write), .settings_slot(narrowband_slot),
+      .settings_readback(narrowband_readback), .busy(narrowband_busy),
+      .out_data(narrowband_data), .out_last(narrowband_last),
+      .out_valid(narrowband_valid), .out_ready(narrowband_ready));
+
+    b210_rx_extension_mux #(.ROUND_ROBIN(1)) feature_sources
+     (.clk(bus_clk), .reset(bus_rst),
+      .stock_data(spectrum_data), .stock_last(spectrum_last),
+      .stock_valid(spectrum_valid), .stock_ready(spectrum_ready),
+      .extension_data(narrowband_data), .extension_last(narrowband_last),
+      .extension_valid(narrowband_valid), .extension_ready(narrowband_ready),
+      .out_data(feature_data), .out_last(feature_last),
+      .out_valid(feature_valid), .out_ready(feature_ready));
+
+    b210_rx_extension_mux extension_sources
+     (.clk(bus_clk), .reset(bus_rst),
+      .stock_data(probe_data), .stock_last(probe_last),
+      .stock_valid(probe_valid), .stock_ready(probe_ready),
+      .extension_data(feature_data), .extension_last(feature_last),
+      .extension_valid(feature_valid), .extension_ready(feature_ready),
       .out_data(ext_data), .out_last(ext_last),
       .out_valid(ext_valid), .out_ready(ext_ready));
 
@@ -356,13 +405,22 @@ module b200_core
       .B210_EXTENSION(1), .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1),
       .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
       .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
-      .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1),
-      .B210_PPS_AUTO_OWNER(1),
+      .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1), .B210_SPECTRUM(1),
+      .B210_PPS_AUTO_OWNER(1), .B210_NARROWBAND(1),
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_0 (
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx0), .tx(tx0), .pps(pps), .time_sync(time_sync_r),
+      .narrowband_iq(narrowband_adc), .narrowband_tick(narrowband_tick),
+      .narrowband_write(narrowband_write), .narrowband_slot(narrowband_slot),
+      .narrowband_readback(narrowband_readback),
+      .spectrum_lease(ext_active),
+      .spectrum_report_valid(spectrum_report_valid[0]), .spectrum_report_ready(spectrum_report_ready[0]),
+      .spectrum_meta(spectrum_meta[97:0]), .spectrum_sequence(spectrum_sequence[31:0]),
+      .spectrum_report_dropped(spectrum_report_dropped[31:0]),
+      .spectrum_bin_valid(spectrum_bin_valid[0]), .spectrum_bin_ready(spectrum_bin_ready[0]),
+      .spectrum_mean(spectrum_mean[37:0]), .spectrum_peak(spectrum_peak[37:0]),
       .pps_active_source(active_pps_source), .pps_health_words(pps_health_words),
       .reference_period_word(reference_period_radio), .reference_healthy(reference_healthy_radio),
       .pps_auto_status(auto_pps_status), .pps_auto_request(auto_pps_enable),
@@ -397,12 +455,18 @@ module b200_core
       .B210_EXTENSION(1), .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1),
       .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
       .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
-      .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1),
+      .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1), .B210_SPECTRUM(1),
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_1 (
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx1), .tx(tx1), .pps(pps), .time_sync(time_sync_r),
+      .spectrum_lease(ext_active),
+      .spectrum_report_valid(spectrum_report_valid[1]), .spectrum_report_ready(spectrum_report_ready[1]),
+      .spectrum_meta(spectrum_meta[195:98]), .spectrum_sequence(spectrum_sequence[63:32]),
+      .spectrum_report_dropped(spectrum_report_dropped[63:32]),
+      .spectrum_bin_valid(spectrum_bin_valid[1]), .spectrum_bin_ready(spectrum_bin_ready[1]),
+      .spectrum_mean(spectrum_mean[75:38]), .spectrum_peak(spectrum_peak[75:38]),
       .pps_active_source(active_pps_source), .pps_health_words(pps_health_words),
       .reference_period_word(reference_period_radio), .reference_healthy(reference_healthy_radio),
       .fe_gpio_in(32'h00000000), .fe_gpio_out(fe1_gpio_out32), .fe_gpio_ddr(/* Always assumed to be outputs */),
@@ -417,6 +481,9 @@ module b200_core
    );
 `else
     assign radio_st = 8'h1;
+    assign {spectrum_report_valid[1], spectrum_meta[195:98], spectrum_sequence[63:32],
+            spectrum_report_dropped[63:32], spectrum_bin_valid[1],
+            spectrum_mean[75:38], spectrum_peak[75:38]} = 0;
 
     //assign undriven outputs
     assign fe1_gpio_out = 32'b0; //Always assumed to be outputs

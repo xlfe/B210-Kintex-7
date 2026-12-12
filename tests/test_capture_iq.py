@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -88,12 +89,14 @@ def test_capture_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, wideb
     )
     monkeypatch.setitem(sys.modules, "uhd", uhd)
     paths = []
+    firmware = tmp_path / "fx3.hex"
+    firmware.write_bytes(b"firmware fixture")
     for name, amplitude in (("baseline", 0.25), ("candidate", 0.125)):
         image = tmp_path / f"{name}.bin"
         image.write_text(name)
         output = tmp_path / name
         extension_args = []
-        device_args = f"type=b200,serial=test-serial,fpga={image}"
+        device_args = f"type=b200,serial=test-serial,fpga={image},fw={firmware}"
         on = name == "candidate"
         if wideband:
             extension_args = ["--wideband-rx", "on" if on else "off",
@@ -111,12 +114,14 @@ def test_capture_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, wideb
             radio.get_rx_stream.side_effect = open_stream
         monkeypatch.setattr(sys, "argv", [
             "capture_iq.py", str(output), "--fpga", str(image), "--serial", "test-serial",
-            "--stimulus-id", "test-tone", "--samples", "1024", "--rate", "56000000",
+            "--fx3", str(firmware), "--stimulus-id", "test-tone", "--samples", "1024", "--rate", "56000000",
             "--frequency", "100000000", "--lo-offset", "1000000", "--gain", "20",
             "--bandwidth", "56000000", "--dc-tracking", "off", *extension_args,
         ])
         main()
         uhd.usrp.MultiUSRP.assert_called_with(device_args)
+        metadata = json.loads((output / "capture.json").read_text())
+        assert metadata["fx3_requested_sha256"] == sha256(firmware.read_bytes()).hexdigest()
         if wideband:
             radio.set_rx_rate.assert_called_once_with(56e6, 0)
             assert radio.mock_calls.index(("set_rx_rate", (56e6, 0), {})) < radio.mock_calls.index(
@@ -196,8 +201,11 @@ def test_capture_adc_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, a
     radio.get_master_clock_rate.return_value = 56e6
     radio.get_rx_antenna.return_value = "RX2"
     radio.get_rx_stream.return_value.recv.side_effect = recv
+    radio.get_time_source.return_value = "external"
+    radio.get_time_now.return_value.get_real_secs.return_value = 10
     types = stream_types()
     types.TuneRequest = Mock()
+    types.TimeSpec = Mock(side_effect=lambda seconds: seconds)
     uhd = SimpleNamespace(
         types=types, __version__="simulated",
         usrp=SimpleNamespace(MultiUSRP=Mock(return_value=radio), StreamArgs=Mock()),
@@ -229,6 +237,7 @@ def test_capture_adc_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, a
             "--stimulus-id", "test-tone", "--samples", "1024", "--rate", "56000000",
             "--frequency", "100000000", "--lo-offset", "1000000", "--gain", "20",
             "--bandwidth", "56000000", "--dc-tracking", "off", *adc_args,
+            "--time-source", "external", "--start-time", "13",
         ])
         main()
         uhd.usrp.MultiUSRP.assert_called_with(f"type=b200,serial=test-serial,fpga={image}{suffix}")
@@ -248,9 +257,15 @@ def test_capture_adc_sidecar_runs_through_dc_comparison(tmp_path, monkeypatch, a
 
     types.TuneRequest.assert_called_with(100e6, 1e6)
     radio.set_rx_dc_offset.assert_called_with(enb=False, chan=0)
+    radio.set_time_source.assert_called_with("external")
+    first_command = radio.get_rx_stream.return_value.issue_stream_cmd.call_args_list[0].args[0]
+    assert not first_command.stream_now
+    assert first_command.time_spec == 13
+    assert radio.get_rx_stream.return_value.recv.call_args.args[2] == 4
     result = compare_dc(paths, 0)
     assert result["magnitude_reduction_percent"] == 50
     assert result["baseline_metadata"]["actual_rf_frequency_hz"] == 101e6
+    assert result["baseline_metadata"]["first_device_sample_tick"] == 0
     assert result["baseline_metadata"]["fpga_sha256"] != result["candidate_metadata"]["fpga_sha256"]
 
 
@@ -354,3 +369,83 @@ def test_capture_uses_fresh_clock_measurement(tmp_path, monkeypatch, healthy, wi
     else:
         types.TuneRequest.assert_called_once_with(100e6, 1e6)
         assert recorded["tuning"]["estimated_sample_rate_hz"] is None
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_dual_channel_capture_layout_and_gaps(tmp_path, monkeypatch, mismatch):
+    from offline_measure import capture_blocks
+
+    supplied = iter([
+        (100, [[1 + 2j, 3 + 4j], [5 + 6j, 7 + 8j]]),
+        (103, [[9 + 10j], [11 + 12j]]),
+    ])
+
+    def recv(buffer, metadata, timeout):
+        assert buffer.flags.c_contiguous
+        tick, samples = next(supplied)
+        count = len(samples[0])
+        metadata.error_code = "none"
+        metadata.has_time_spec = True
+        metadata.time_spec = SimpleNamespace(to_ticks=lambda rate: tick)
+        buffer[:, :count] = samples
+        return count
+
+    radio = Mock()
+    radio.get_rx_rate.side_effect = lambda rx: 1e6 + (1 if mismatch and rx == 1 else 0)
+    radio.set_rx_freq.return_value = SimpleNamespace(actual_rf_freq=100e6, actual_dsp_freq=0)
+    radio.get_rx_freq.return_value = 100e6
+    radio.get_rx_gain.side_effect = lambda rx: 18 + rx
+    radio.get_rx_bandwidth.return_value = 1e6
+    radio.get_clock_source.return_value = "internal"
+    radio.get_master_clock_rate.return_value = 32e6
+    radio.get_rx_antenna.return_value = "RX2"
+    class StreamWithInfo(Mock):
+        def get_stream_info(self, index):
+            settings = {"cpu_format": "fc32", "otw_format": "sc16", "sid": str(144 + index)}
+            return SimpleNamespace(to_dict=lambda: settings)
+
+    stream = StreamWithInfo()
+    stream.recv.side_effect = recv
+    radio.get_rx_stream.return_value = stream
+    types = stream_types()
+    types.TuneRequest = Mock()
+    uhd = SimpleNamespace(
+        types=types, __version__="simulated",
+        usrp=SimpleNamespace(MultiUSRP=Mock(return_value=radio), StreamArgs=Mock()),
+    )
+    monkeypatch.setitem(sys.modules, "uhd", uhd)
+    image = tmp_path / "fpga.bin"
+    image.write_bytes(b"simulated")
+    output = tmp_path / "dual"
+    monkeypatch.setattr(sys, "argv", [
+        "capture_iq.py", str(output), "--fpga", str(image), "--serial", "test",
+        "--stimulus-id", "bridge-reference", "--samples", "3", "--rate", "1000000",
+        "--frequency", "100000000", "--gain", "18", "--bandwidth", "1000000",
+        "--dual-channel",
+    ])
+    if mismatch:
+        with pytest.raises(SystemExit, match="sample_rate_hz"):
+            main()
+        assert not output.exists()
+        radio.get_rx_stream.return_value.issue_stream_cmd.assert_not_called()
+        return
+
+    main()
+    metadata = json.loads((output / "capture.json").read_text())
+    assert uhd.usrp.StreamArgs.return_value.channels == [0, 1]
+    assert metadata["device_channels"] == [0, 1]
+    assert metadata["rx_stream_info"] == [
+        {"stream_index": index, "device_channel": index,
+         "info": {"cpu_format": "fc32", "otw_format": "sc16", "sid": str(144 + index)}}
+        for index in (0, 1)
+    ]
+    assert [settings["gain_db"] for settings in metadata["rx_channel_settings"]] == [18, 19]
+    assert metadata["first_device_sample_tick"] == 100
+    assert metadata["discontinuities"] == [2]
+    iq = output / "capture.iq"
+    assert np.fromfile(iq, dtype="<c8").tolist() == [
+        1 + 2j, 5 + 6j, 3 + 4j, 7 + 8j, 9 + 10j, 11 + 12j,
+    ]
+    assert [samples.tolist() for _, samples in capture_blocks(iq, metadata, 1, 10)] == [
+        [5 + 6j, 7 + 8j], [11 + 12j],
+    ]

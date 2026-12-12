@@ -80,19 +80,21 @@ module b210_extension_readback #(
     parameter PPS_HEALTH = 0,
     parameter PPS_AUTO = 0,
     parameter ADC_MONITOR = 0,
-    parameter REFERENCE_CLOCK = 0
+    parameter REFERENCE_CLOCK = 0,
+    parameter SPECTRUM = 0,
+    parameter NARROWBAND = 0
 ) (
     input [7:0] slot,
     output reg [63:0] value
 );
     always @*
       case (slot)
-        8'd1: value = {32'h4232314b, 16'd1, (WIDEBAND_RX ? 16'd13 :
+        8'd1: value = {32'h4232314b, 16'd1, (NARROWBAND ? 16'd15 : SPECTRUM ? 16'd14 : WIDEBAND_RX ? 16'd13 :
             CIC_COMPENSATION ? 16'd12 : TX_OUTPUT ? 16'd11 : RX_OUTPUT ? 16'd10 :
             RX_PRESCALE ? 16'd9 : REFERENCE_CLOCK ? 16'd8 : RX_CORDIC ? 16'd7 :
             TX_CIC ? 16'd6 : RX_CIC ? 16'd5 : ADC_MONITOR ? 16'd4 : PPS_AUTO ? 16'd3 :
             PPS_HEALTH ? 16'd2 : RX_PATTERN ? 16'd1 : 16'd0)}; // ABI 1.x
-        8'd2: value = {50'd0, WIDEBAND_RX != 0, CIC_COMPENSATION != 0, TX_OUTPUT != 0,
+        8'd2: value = {48'd0, NARROWBAND != 0, SPECTRUM != 0, WIDEBAND_RX != 0, CIC_COMPENSATION != 0, TX_OUTPUT != 0,
             RX_OUTPUT != 0, RX_PRESCALE != 0, REFERENCE_CLOCK != 0, RX_CORDIC != 0,
             TX_CIC != 0, RX_CIC != 0, ADC_MONITOR != 0, PPS_AUTO != 0, PPS_HEALTH != 0,
             RX_PATTERN != 0, 1'b1}; // Capability bitmap

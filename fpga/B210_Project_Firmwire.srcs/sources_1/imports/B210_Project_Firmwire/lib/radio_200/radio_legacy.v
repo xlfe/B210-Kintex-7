@@ -33,6 +33,8 @@ module radio_legacy
     parameter B210_PPS_AUTO_OWNER = 0,
     parameter B210_ADC_MONITOR = 0,
     parameter B210_REFERENCE_CLOCK = 0,
+    parameter B210_SPECTRUM = 0,
+    parameter B210_NARROWBAND = 0,
     parameter [63:0] B210_BUILD_ID = 0,
     parameter DEVICE = "SPARTAN6"
   )
@@ -45,6 +47,17 @@ module radio_legacy
    input [63:0] reference_period_word, input reference_healthy,
    input [2:0] pps_auto_status, output pps_auto_request,
    input bus_clk, input bus_rst,
+   input spectrum_lease,
+   output [23:0] narrowband_iq,
+   output [63:0] narrowband_tick,
+   output [40:0] narrowband_write,
+   output [7:0] narrowband_slot,
+   input [63:0] narrowband_readback,
+   output spectrum_report_valid, input spectrum_report_ready,
+   output [97:0] spectrum_meta,
+   output [31:0] spectrum_sequence, spectrum_report_dropped,
+   output spectrum_bin_valid, input spectrum_bin_ready,
+   output [37:0] spectrum_mean, spectrum_peak,
    input [63:0]  tx_tdata, input tx_tlast, input tx_tvalid, output tx_tready,
    output [63:0] rx_tdata, output rx_tlast, output rx_tvalid, input rx_tready,
    input [63:0]  ctrl_tdata, input ctrl_tlast, input ctrl_tvalid, output ctrl_tready,
@@ -190,6 +203,8 @@ module radio_legacy
    wire wideband_enable, wideband_active;
    wire rx_cic_round, tx_cic_round, rx_cordic_round, rx_prescale_round, rx_output_round;
    wire [31:0] rx_fe;
+   wire spectrum_requested, spectrum_enabled, spectrum_fault;
+   wire [31:0] spectrum_tag, spectrum_dropped;
 
 generate
    if (USER_SETTINGS == 1) begin
@@ -242,6 +257,8 @@ generate
          assign pps_auto_request = 0;
       end
 
+      assign narrowband_write = B210_NARROWBAND ? {set_stb_user, set_addr_user, set_data_user} : 41'd0;
+      assign narrowband_slot = B210_NARROWBAND ? rb_addr_user : 8'd0;
       wire [63:0] extension_readback;
       wire [2:0] rx_pattern_mode;
       if (B210_EXTENSION && B210_RX_PATTERN) begin : gen_rx_pattern
@@ -350,7 +367,8 @@ generate
                                    .CIC_COMPENSATION(B210_CIC_COMPENSATION),
                                    .WIDEBAND_RX(B210_WIDEBAND_RX),
                                    .PPS_HEALTH(B210_PPS_HEALTH), .PPS_AUTO(B210_PPS_AUTO),
-                                   .ADC_MONITOR(B210_ADC_MONITOR), .REFERENCE_CLOCK(B210_REFERENCE_CLOCK)) identity
+                                   .ADC_MONITOR(B210_ADC_MONITOR), .REFERENCE_CLOCK(B210_REFERENCE_CLOCK),
+                                   .SPECTRUM(B210_SPECTRUM), .NARROWBAND(B210_NARROWBAND)) identity
            (.slot(rb_addr_user), .value(extension_readback));
       end else begin : gen_no_extension
          assign extension_readback = 0;
@@ -368,6 +386,22 @@ generate
          assign adc_status = 0;
          assign adc_clips = 0;
          assign adc_peaks = 0;
+      end
+
+      if (B210_EXTENSION && B210_SPECTRUM) begin : gen_spectrum_control
+         reg enable;
+         always @(posedge radio_clk)
+           if (radio_rst)
+             enable <= 0;
+           else if (set_stb_user && set_addr_user == 8'd54 && set_data_user[31:1] == 0)
+             enable <= set_data_user[0];
+         assign spectrum_requested = enable;
+         setting_reg #(.my_addr(8'd52)) tag
+           (.clk(radio_clk), .rst(radio_rst), .strobe(set_stb_user),
+            .addr(set_addr_user), .in(set_data_user), .out(spectrum_tag), .changed());
+      end else begin : gen_no_spectrum_control
+         assign spectrum_requested = 0;
+         assign spectrum_tag = 0;
       end
 
       reg [63:0] user_readback;
@@ -398,11 +432,16 @@ generate
             8'd23 : user_readback <= {63'd0, tx_output_round};
             8'd24 : user_readback <= {62'd0, cic_compensation_active, cic_compensation_enable};
             8'd25 : user_readback <= {62'd0, wideband_active, wideband_enable};
-            default : user_readback <= extension_readback;
+            8'd26 : user_readback <= {spectrum_tag, 29'd0, spectrum_fault, spectrum_enabled, spectrum_requested};
+            8'd27 : user_readback <= {32'd0, spectrum_dropped};
+            default : user_readback <= B210_NARROWBAND && rb_addr_user[7:4] == 2 ?
+                narrowband_readback : extension_readback;
          endcase
       end
 
    end else begin    //for USER_SETTINGS == 1
+      assign narrowband_write = 0;
+      assign narrowband_slot = 0;
       assign rb_data_user = 64'd0;
       assign rx_cic_round = 1'b0;
       assign tx_cic_round = 1'b0;
@@ -414,6 +453,8 @@ generate
       assign rx_output_round = 1'b0;
       assign pps_auto_request = 0;
       assign rx_fe = rx_pattern_input;
+      assign spectrum_requested = 0;
+      assign spectrum_tag = 0;
    end
 endgenerate
 
@@ -642,6 +683,28 @@ endgenerate
 
    wire [31:0] 	     debug_ddc_chain;
    assign rx_pattern_input = loopback ? tx : rx;
+   assign narrowband_iq = B210_NARROWBAND ? {rx_fe[31:20], rx_fe[15:4]} : 24'd0;
+   assign narrowband_tick = B210_NARROWBAND ? vita_time : 64'd0;
+
+   generate
+      if (B210_EXTENSION && B210_SPECTRUM && USER_SETTINGS) begin : gen_spectrum
+         b210_spectrum_radio spectrum
+           (.bus_clk(bus_clk), .bus_reset(bus_rst), .lease(spectrum_lease),
+            .radio_clk(radio_clk), .requested(spectrum_requested),
+            .sample_i(rx_fe[31:20]), .sample_q(rx_fe[15:4]),
+            .tick(vita_time), .tag(spectrum_tag), .enabled(spectrum_enabled),
+            .fault(spectrum_fault), .dropped(spectrum_dropped),
+            .report_valid(spectrum_report_valid), .report_ready(spectrum_report_ready),
+            .report_meta(spectrum_meta), .report_sequence(spectrum_sequence),
+            .report_dropped(spectrum_report_dropped),
+            .bin_valid(spectrum_bin_valid), .bin_ready(spectrum_bin_ready),
+            .bin_mean(spectrum_mean), .bin_peak(spectrum_peak));
+      end else begin : gen_no_spectrum
+         assign {spectrum_enabled, spectrum_fault, spectrum_dropped} = 0;
+         assign {spectrum_report_valid, spectrum_meta, spectrum_sequence, spectrum_report_dropped,
+                 spectrum_bin_valid, spectrum_mean, spectrum_peak} = 0;
+      end
+   endgenerate
 
    ddc_chain #(.BASE(SR_RX_DSP), .DSPNO(0), .WIDTH(24), .NEW_HB_DECIM(NEW_HB_DECIM), .DEVICE(DEVICE),
               .CIC_COMPENSATION(B210_CIC_COMPENSATION), .WIDEBAND_RX(B210_WIDEBAND_RX)) ddc_chain

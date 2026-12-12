@@ -11,6 +11,11 @@ module b210_identity_tb;
   reg [63:0] command = 0;
   reg [63:0] reply_0, reply_1, reply_control;
   wire auto_owner, auto_nonowner;
+  wire [40:0] narrowband_write;
+  wire [7:0] narrowband_slot;
+  wire [63:0] narrowband_readback;
+  wire [23:0] narrowband_iq;
+  reg [63:0] reply_narrowband;
   reg ref_healthy = 1;
   reg [63:0] ref_period = {32'd7, 32'd100000002};
   localparam [383:0] PPS_WORDS = {64'd106, 64'd105, 64'd104, 64'd103, 64'd102, 64'd101};
@@ -27,6 +32,19 @@ module b210_identity_tb;
               .pps_active_source(2'd2), .pps_health_words(PPS_WORDS),
               .reference_period_word(ref_period), .reference_healthy(ref_healthy),
               .pps_auto_status({2'b10, auto_owner}), .pps_auto_request(auto_owner));
+  radio_legacy #(.USER_SETTINGS(1), .B210_EXTENSION(1), .B210_NARROWBAND(1),
+                 .B210_RX_PATTERN(1), .B210_RX_CIC(1), .B210_TX_CIC(1), .B210_RX_CORDIC(1),
+                 .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
+                 .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1),
+                 .B210_REFERENCE_CLOCK(1), .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
+                 .B210_SPECTRUM(1), .B210_BUILD_ID(BUILD_ID))
+      narrowband(.radio_clk(clk), .radio_rst(rst), .rx(input_0), .narrowband_iq(narrowband_iq),
+                 .narrowband_write(narrowband_write), .narrowband_slot(narrowband_slot),
+                 .narrowband_readback(narrowband_readback));
+  b210_narrowband_control narrowband_control (
+      .clk(clk), .reset(rst), .write(narrowband_write[40]), .address(narrowband_write[39:32]),
+      .value(narrowband_write[31:0]), .slot(narrowband_slot), .dropped(256'd0),
+      .readback(narrowband_readback));
   radio_legacy #(.USER_SETTINGS(0))
       control(.radio_clk(clk), .radio_rst(rst));
 
@@ -47,6 +65,9 @@ module b210_identity_tb;
     reply_0 = radio_0.resp_tdata_r;
     reply_1 = radio_1.resp_tdata_r;
     reply_control = control.resp_tdata_r;
+    if (!narrowband.resp_tlast_r || !narrowband.resp_tvalid_r)
+      $fatal(1, "Narrowband control response timing mismatch");
+    reply_narrowband = narrowband.resp_tdata_r;
     @(negedge clk);
   endtask
 
@@ -177,6 +198,11 @@ module b210_identity_tb;
     force radio_1.ctrl_tlast_proc = last;
     force radio_1.ctrl_tvalid_proc = valid;
     force radio_1.resp_tready_r = 1'b1;
+    force narrowband.ctrl_tdata_proc = command;
+    force narrowband.ctrl_tlast_proc = last;
+    force narrowband.ctrl_tvalid_proc = valid;
+    force narrowband.resp_tready_r = 1'b1;
+    force narrowband.loopback = 1'b0;
     force control.ctrl_tdata_proc = command;
     force control.ctrl_tlast_proc = last;
     force control.ctrl_tvalid_proc = valid;
@@ -207,7 +233,35 @@ module b210_identity_tb;
       $fatal(1, "Legacy test register readback changed");
 
     read_identity(1, 64'h4232314b00010000);
+    if (reply_narrowband !== 64'h4232314b0001000f)
+      $fatal(1, "Narrowband ABI was not advertised");
     read_identity(2, 1);
+    if (reply_narrowband !== 64'hffff || narrowband_iq !== 24'hdeabee)
+      $fatal(1, "Narrowband capability or sample tap disagrees");
+    write_register(253, 92);
+    write_register(254, 32'hfcde1234);
+    write_register(253, 94);
+    write_register(254, 32'h76543210);
+    write_register(253, 95);
+    write_register(254, 3);
+    write_register(255, 46);
+    write_register(32, 7);
+    if (reply_narrowband !== 64'h76543210fcde1234 || reply_0 !== 0 || reply_1 !== 0)
+      $fatal(1, "Narrowband user-register route disagrees");
+    write_register(253, 52);
+    write_register(254, 32'hca5e1234);
+    write_register(255, 26);
+    write_register(32, 7);
+    if (reply_narrowband[63:32] !== 32'hca5e1234)
+      $fatal(1, "Combined spectrum tag readback disagrees");
+    force narrowband.run_rx = 1'b0;
+    set_cic(1);
+    write_register(255, 16);
+    write_register(32, 7);
+    if (reply_narrowband !== 1)
+      $fatal(1, "Combined CIC mode readback disagrees");
+    set_cic(0);
+    release narrowband.run_rx;
     read_identity(3, BUILD_ID);
     read_identity(255, 0);
     write_register(255, 19);

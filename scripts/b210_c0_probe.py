@@ -57,13 +57,17 @@ class DiagnosticStream:
             raise ValueError("diagnostic payload must fit 32 bits")
         self._event.set(payload)
 
-    def poll(self, *, pump_idle=False):
-        """Read a copied packet, pumping USB only when stock RX is idle."""
+    def read_packet(self, *, pump_idle=False):
+        """Read a copied CHDR packet from the extension SID."""
         prop = self._packet_idle if pump_idle else self._packet
-        packet = prop.get()
+        return bytes(prop.get())
+
+    def poll(self, *, pump_idle=False):
+        """Read a diagnostic packet, pumping USB only when stock RX is idle."""
+        packet = self.read_packet(pump_idle=pump_idle)
         if not packet:
             return None
-        sequence, timestamp, payload = decode_extension(bytes(packet))
+        sequence, timestamp, payload = decode_extension(packet)
         if len(payload) != 4:
             raise ValueError("unexpected C0 diagnostic payload length")
         return {
