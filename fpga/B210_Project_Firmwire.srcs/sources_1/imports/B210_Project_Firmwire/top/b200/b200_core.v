@@ -315,13 +315,12 @@ module b200_core
       .busy(spectrum_busy), .out_data(spectrum_data), .out_last(spectrum_last),
       .out_valid(spectrum_valid), .out_ready(spectrum_ready));
 
-    b210_narrowband_radio narrowband
-     (.radio_clk(radio_clk), .radio_rst(radio_rst), .bus_clk(bus_clk), .bus_rst(bus_rst),
-      .lease(ext_active), .adc(narrowband_adc), .tick(narrowband_tick),
-      .settings_write(narrowband_write), .settings_slot(narrowband_slot),
-      .settings_readback(narrowband_readback), .busy(narrowband_busy),
-      .out_data(narrowband_data), .out_last(narrowband_last),
-      .out_valid(narrowband_valid), .out_ready(narrowband_ready));
+    // Startup isolation: retain the stock stream and spectrum, but remove the legacy lanes.
+    assign narrowband_readback = 64'd0;
+    assign narrowband_busy = 1'b0;
+    assign narrowband_data = 64'd0;
+    assign narrowband_last = 1'b0;
+    assign narrowband_valid = 1'b0;
 
     b210_rx_extension_mux #(.ROUND_ROBIN(1)) feature_sources
      (.clk(bus_clk), .reset(bus_rst),
@@ -394,6 +393,11 @@ module b200_core
    localparam [63:0] B210_BUILD_ID = 64'd0;
 `endif
 
+   wire [63:0] board_dna;
+   b210_board_dna board_identity (
+      .clk(radio_clk), .reset(radio_rst), .readback(board_dna)
+   );
+
    radio_legacy #(
       .RADIO_FIFO_SIZE(RADIO_FIFO_SIZE),
       .SAMPLE_FIFO_SIZE(SAMPLE_FIFO_SIZE),
@@ -406,10 +410,11 @@ module b200_core
       .B210_RX_CORDIC(1), .B210_RX_PRESCALE(1), .B210_RX_OUTPUT(1), .B210_TX_OUTPUT(1),
       .B210_CIC_COMPENSATION(1), .B210_WIDEBAND_RX(1),
       .B210_PPS_HEALTH(1), .B210_PPS_AUTO(1), .B210_ADC_MONITOR(1), .B210_REFERENCE_CLOCK(1), .B210_SPECTRUM(1),
-      .B210_PPS_AUTO_OWNER(1), .B210_NARROWBAND(1),
+      .B210_PPS_AUTO_OWNER(1), .B210_NARROWBAND(0),
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_0 (
+      .board_dna(board_dna),
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx0), .tx(tx0), .pps(pps), .time_sync(time_sync_r),
       .narrowband_iq(narrowband_adc), .narrowband_tick(narrowband_tick),
@@ -459,6 +464,7 @@ module b200_core
       .B210_BUILD_ID(B210_BUILD_ID),
       .DEVICE("7SERIES")
    ) radio_1 (
+      .board_dna(board_dna),
       .radio_clk(radio_clk), .radio_rst(radio_rst),
       .rx(rx1), .tx(tx1), .pps(pps), .time_sync(time_sync_r),
       .spectrum_lease(ext_active),
@@ -551,3 +557,34 @@ module b200_core
    );
 
 endmodule // b200_core
+
+// SPDX-License-Identifier: LGPL-3.0-or-later
+module b210_board_dna (
+    input wire clk,
+    input wire reset,
+    output wire [63:0] readback
+);
+    localparam [5:0] LOAD = 6'd0, DONE = 6'd58;
+    reg [5:0] step;
+    reg [56:0] dna;
+    wire dout;
+
+    DNA_PORT identity (
+        .CLK(clk), .DIN(1'b0), .DOUT(dout),
+        .READ(!reset && step == LOAD),
+        .SHIFT(!reset && step != LOAD && step != DONE)
+    );
+
+    always @(posedge clk) begin
+        if (reset) begin
+            step <= LOAD;
+            dna <= 57'd0;
+        end else if (step != DONE) begin
+            step <= step + 1'b1;
+            if (step != LOAD)
+                dna <= {dna[55:0], dout};
+        end
+    end
+
+    assign readback = step == DONE ? {7'h56, dna} : 64'd0;
+endmodule

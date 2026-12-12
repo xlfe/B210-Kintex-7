@@ -138,14 +138,14 @@ module b200 (
     // generate clocks from always on codec main clk
     ///////////////////////////////////////////////////////////////////////
     wire bus_clk, gpif_clk, radio_clk;
-    wire locked;
+    wire locked, ifclk_fixed;
     b200_clk_gen gen_clks
     (
         .clk_in1_p(codec_main_clk_p), 
         .clk_in1_n(codec_main_clk_n),
         .CLK_OUT1_40_int(), 
         .CLK_OUT2_100_gpif(gpif_clk), 
-        .CLK_OUT3_100_bus(),
+        .CLK_OUT3_100_bus(ifclk_fixed),
         .reset(reset_global), 
         .locked(locked)
     );
@@ -188,7 +188,7 @@ module b200 (
     ODDR_U
     (
         .Q(IFCLK),   // 1-bit DDR output data
-        .C(gpif_clk), // 1-bit clock input
+        .C(ifclk_fixed), // 1-bit clock input
         .CE(1'b1),      // 1-bit clock enable input
         .D1(1'b1),      // 1-bit data input (associated with C0)
         .D2(1'b0),      // 1-bit data input (associated with C1)

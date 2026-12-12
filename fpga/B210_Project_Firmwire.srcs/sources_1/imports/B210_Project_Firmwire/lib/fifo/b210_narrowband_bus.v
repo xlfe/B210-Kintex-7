@@ -20,7 +20,7 @@ module b210_narrowband_bus (
 );
   reg [2:0] preferred, selected, pick;
   reg sending, discarding;
-  reg [5:0] discard_count;
+  reg [6:0] discard_count;
   reg [31:0] wire_sequence;
   integer offset;
   reg [2:0] candidate;

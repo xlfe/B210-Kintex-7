@@ -116,6 +116,33 @@ Design notes: [C2a](docs/SDR-C2a-fpga-spectrum.md),
 [C2c](docs/SDR-C2c-narrowband.md),
 [integration](docs/SDR-D4-C2c-integration.md).
 
+### 5. Lane-free wideband image (this branch)
+
+This branch is the source of the released **wideband** image: a
+stock-compatible B210 image with every fix above and no capability
+mode. Use it for full-rate IQ with stock UHD. The capability image is
+on the main `B210-Kintex7-SWAAR` branch.
+
+- **GPIF timing fix.** The FPGA-to-USB-controller clock now sits in the
+  middle of its timing window. The vendor setting sat at the edge and
+  silently corrupted received data bit 6.
+- **SC12 packer fix.** Positive full-scale samples in every second
+  position were clipped to half scale in the 12-bit wire format.
+- **Direct start at 56 MHz.** The eight narrowband receivers from
+  commit 4 are disconnected, which removes the direct-start failure.
+  Their source stays in the tree, unused, so the source matches the
+  released image. It includes a deeper narrowband FIFO and 256-sample
+  packets from an investigation that this image does not use.
+- **FPGA DNA readback.** Each board's FPGA identity is readable.
+- The 1,024-point FPGA spectrum from commit 4 remains. It needs the
+  patched UHD to read.
+
+Qualified for 56 MS/s SC12 on one channel with a quiet host. To
+rebuild and check the hash, see
+[release/lane-free-sc12](release/lane-free-sc12/README.md).
+
+Evidence: [wideband image](docs/evidence/5-wideband.md).
+
 ## Product link
 
 <https://opensourcesdrlab.com/products/b210-kintex-7>
@@ -153,6 +180,7 @@ The detailed user manual (Windows and Ubuntu setup, SDRangel, URH, GNU Radio, SD
 | `docs/` | Quick Start Guide (Markdown and PDF), FPGA design notes (`SDR-*.md`) and [evidence summaries](docs/evidence) |
 | `tests/` | Offline test suite: RTL testbenches, cocotb and Python model tests |
 | `scripts/` | Build, rebuild, timing and CDC report, and analysis scripts |
+| `release/` | Exact build steps and expected hash for the released image |
 | `images/` | Product photos |
 
 ## Downloads (Releases)

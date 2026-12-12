@@ -30,11 +30,11 @@ module b210_narrowband_block_fifo (
   reg [63:0] head_tick, expected_tick;
   reg [7:0] head_decimation;
   reg [31:0] even_sample;
-  reg [6:0] count;
+  reg [7:0] count;
   reg fill_bank, copying;
-  reg [5:0] copy_index;
+  reg [6:0] copy_index;
   reg [167:0] copy_descriptor;
-  (* ram_style = "distributed" *) reg [63:0] staging [0:127];
+  (* ram_style = "distributed" *) reg [63:0] staging [0:255];
 
   wire broken = count != 0 && (in_epoch != head_epoch ||
                 in_tick != expected_tick || in_decimation != head_decimation);
@@ -47,10 +47,10 @@ module b210_narrowband_block_fifo (
   wire write_seal = seal && seal_ready;
   wire [63:0] copy_data = staging[{!fill_bank, copy_index}];
 
-  function [31:0] add_drops(input [31:0] previous, input [7:0] delta);
+  function [31:0] add_drops(input [31:0] previous, input [8:0] delta);
     reg [32:0] sum;
     begin
-      sum = {1'b0, previous} + {25'd0, delta};
+      sum = {1'b0, previous} + {24'd0, delta};
       add_drops = sum[32] ? 32'hffffffff : sum[31:0];
     end
   endfunction
@@ -86,7 +86,7 @@ module b210_narrowband_block_fifo (
         if (finish) begin
           next_sequence <= next_sequence + 1'b1;
           if (!admit)
-            dropped_samples <= add_drops(dropped_samples, 8'd128);
+            dropped_samples <= add_drops(dropped_samples, 9'd256);
         end
       end
 
@@ -103,16 +103,16 @@ module b210_narrowband_block_fifo (
     end
 
     if (!radio_reset && enabled && in_valid && !broken && count[0])
-      staging[{fill_bank, count[6:1]}] <= {even_sample, in_iq};
+      staging[{fill_bank, count[7:1]}] <= {even_sample, in_iq};
   end
 
   assign block_valid = !desc_empty && !desc_rd_busy && !bus_reset;
   assign iq_valid = !data_empty && !data_rd_busy && !bus_reset;
 
   xpm_fifo_async #(
-    .FIFO_MEMORY_TYPE("block"), .FIFO_WRITE_DEPTH(128),
+    .FIFO_MEMORY_TYPE("block"), .FIFO_WRITE_DEPTH(512),
     .WRITE_DATA_WIDTH(64), .READ_DATA_WIDTH(64),
-    .PROG_FULL_THRESH(56), .USE_ADV_FEATURES("0002"),
+    .PROG_FULL_THRESH(376), .USE_ADV_FEATURES("0002"),
     .READ_MODE("fwft"), .FIFO_READ_LATENCY(0), .CDC_SYNC_STAGES(2)
   ) samples (
     .rst(radio_reset), .wr_clk(radio_clk), .rd_clk(bus_clk),

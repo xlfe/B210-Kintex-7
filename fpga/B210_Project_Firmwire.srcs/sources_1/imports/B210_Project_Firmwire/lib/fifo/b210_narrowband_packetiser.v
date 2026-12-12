@@ -1,4 +1,4 @@
-// Serialize one reserved block of 128 SC16 samples into a C0 CHDR packet.
+// Serialize one reserved block of 256 SC16 samples into a C0 CHDR packet.
 module b210_narrowband_packetiser (
   input wire clk,
   input wire reset,
@@ -21,12 +21,12 @@ module b210_narrowband_packetiser (
   output wire out_last,
   output reg [63:0] out_data
 );
-  localparam [15:0] PACKET_BYTES = 16'd560;
+  localparam [15:0] PACKET_BYTES = 16'd1072;
   localparam [31:0] MAGIC = 32'h424e3243;
-  localparam [6:0] LAST = 7'd69;
+  localparam [7:0] LAST = 8'd133;
 
   reg active;
-  reg [6:0] beat;
+  reg [7:0] beat;
   reg [31:0] packet_id, sequence_latched, epoch_latched, dropped_latched;
   reg [63:0] tick;
   reg [2:0] receiver_latched;
@@ -47,7 +47,7 @@ module b210_narrowband_packetiser (
       3: out_data = {sequence_latched, epoch_latched};
       4: out_data = {8'd0, decimation_latched, 7'd0, radio_latched,
                      5'd0, receiver_latched, dropped_latched};
-      5: out_data = {32'd56000000, 16'd0, 16'd128};
+      5: out_data = {32'd56000000, 16'd0, 16'd256};
       default: out_data = iq_pair;
     endcase
   end

@@ -47,6 +47,7 @@ module radio_legacy
    input [63:0] reference_period_word, input reference_healthy,
    input [2:0] pps_auto_status, output pps_auto_request,
    input bus_clk, input bus_rst,
+   input [63:0] board_dna,
    input spectrum_lease,
    output [23:0] narrowband_iq,
    output [63:0] narrowband_tick,
@@ -433,6 +434,7 @@ generate
             8'd24 : user_readback <= {62'd0, cic_compensation_active, cic_compensation_enable};
             8'd25 : user_readback <= {62'd0, wideband_active, wideband_enable};
             8'd26 : user_readback <= {spectrum_tag, 29'd0, spectrum_fault, spectrum_enabled, spectrum_requested};
+            8'd254 : user_readback <= board_dna;
             8'd27 : user_readback <= {32'd0, spectrum_dropped};
             default : user_readback <= B210_NARROWBAND && rb_addr_user[7:4] == 2 ?
                 narrowband_readback : extension_readback;
