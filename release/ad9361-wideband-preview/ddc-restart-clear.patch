@@ -1,0 +1,35 @@
+--- a/fpga/B210_Project_Firmwire.srcs/sources_1/imports/B210_Project_Firmwire/lib/dsp/ddc_chain.v
++++ b/fpga/B210_Project_Firmwire.srcs/sources_1/imports/B210_Project_Firmwire/lib/dsp/ddc_chain.v
+@@ -179,6 +179,14 @@
+         localparam HB2_SCALE = 18;
+
+
++         reg halfband_run = 1'b0;
++         always @(posedge clk)
++           if (rst)
++             halfband_run <= 1'b0;
++           else
++             halfband_run <= run;
++         wire halfband_clear = rst || (halfband_run && !run);
++
+         assign strobe_hb1 = data_valid1;
+         assign strobe_hb2 = data_valid2;
+
+@@ -188,7 +196,7 @@
+         // Default Coeffs have gain of ~1.0
+         hbdec1 hbdec1
+           (.clk(clk), // input clk
+-           .sclr(rst), // input sclr
++           .sclr(halfband_clear), // input sclr
+            .ce(enable_hb1), // input ce
+            .coef_ld(reload_go & allow_reload & reload_ld1), // input coef_ld
+            .coef_we(reload_go & allow_reload & reload_we1), // input coef_we
+@@ -205,7 +213,7 @@
+         // Default Coeffs have gain of ~1.0
+         hbdec2 hbdec2
+           (.clk(clk), // input clk
+-           .sclr(rst), // input sclr
++           .sclr(halfband_clear), // input sclr
+            .ce(enable_hb2), // input ce
+            .coef_ld(reload_go & allow_reload & reload_ld2), // input coef_ld
+            .coef_we(reload_go & allow_reload & reload_we2), // input coef_we

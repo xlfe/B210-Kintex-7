@@ -152,6 +152,10 @@ this release. See [host/README.md](host/README.md).
 
 ### 7. Release swaar-1.0
 
+The [standalone SC12 preview](release/ad9361-wideband-preview/RELEASE-NOTES.md)
+fixes the dual-RX channel map and receive startup on the tested board.
+The stable image downloads and Nix defaults below use SWAAR 1.0.
+
 Two FPGA images, released together on 12 December 2026:
 
 - **Capability** (`b210-kintex7-swaar-capability-ca08000000000006.bin`),
