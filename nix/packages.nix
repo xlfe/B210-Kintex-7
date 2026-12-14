@@ -4,18 +4,17 @@
 let
   inherit (pkgs) lib;
 
-  release = "swaar-1.0";
-  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download/${release}";
+  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download";
 
-  # Each release image, fetched and checked by its SHA-256.
+  # Pin the latest published image of each type, including previews.
   images = {
     capability = pkgs.fetchurl {
-      url = "${assets}/b210-kintex7-swaar-capability-ca08000000000006.bin";
+      url = "${assets}/swaar-1.0/b210-kintex7-swaar-capability-ca08000000000006.bin";
       sha256 = "548f4309319a1a178ee1e6324ddbf4c02b0b4ac745249ecdb8cfa099d1ad566f";
     };
     wideband = pkgs.fetchurl {
-      url = "${assets}/b210-kintex7-swaar-wideband-5c12000000000021.bin";
-      sha256 = "8874471658b62e4af6e681b50f4c85bfcde94d1bb27b163c19ba3d0882966ce6";
+      url = "${assets}/swaar-1.1-wideband-preview.1/b210-kintex7-swaar-wideband-b61fb8fffd2402e1.bin";
+      sha256 = "1ae1c17cb009d562326ef94f357ae7b91cb25b8829348e8494385dc217e66f75";
     };
   };
 
@@ -53,7 +52,7 @@ let
   # Host tools for capability mode.
   b210-swaar-host = pkgs.stdenv.mkDerivation {
     pname = "b210-swaar-host";
-    version = release;
+    version = "swaar-1.0";
     src = ../host;
     sourceRoot = "host/cpp";
     nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];

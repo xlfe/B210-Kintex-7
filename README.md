@@ -154,7 +154,7 @@ this release. See [host/README.md](host/README.md).
 
 The [standalone SC12 preview](release/ad9361-wideband-preview/RELEASE-NOTES.md)
 fixes the dual-RX channel map and receive startup on the tested board.
-The stable image downloads and Nix defaults below use SWAAR 1.0.
+The image downloads below are the SWAAR 1.0 release.
 
 Two FPGA images, released together on 12 December 2026:
 
@@ -170,7 +170,11 @@ Release notes, qualified operating points and known limitations:
 
 ### 8. Nix deployment
 
-`flake.nix` installs everything on one Nix or NixOS host:
+`flake.nix` pins the latest release asset for each image, including
+previews. The current defaults are the standalone SC12 preview for
+`wideband` and SWAAR 1.0 for `capability`.
+
+The flake installs everything on one Nix or NixOS host:
 
 - both release images, downloaded from the release and checked by
   SHA-256;
