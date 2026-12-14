@@ -17,4 +17,4 @@ AD9361 1.8 V CMOS limits, nominal programmed delay, a provisional
 cycle limit. The build retains the +189 IFCLK phase and original
 GPIF route replay.
 
-[Release notes](RELEASE-NOTES.md) · [Expected image hashes](SHA256SUMS.txt)
+[Release notes](../swaar-1.1-preview/RELEASE-NOTES.md) · [Expected image hashes](../swaar-1.1-preview/SHA256SUMS.txt)

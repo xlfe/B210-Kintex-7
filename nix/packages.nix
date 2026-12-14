@@ -4,16 +4,17 @@
 let
   inherit (pkgs) lib;
 
-  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download";
+  release = "swaar-1.1-preview.1";
+  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download/${release}";
 
   # Pin the latest published image of each type, including previews.
   images = {
     capability = pkgs.fetchurl {
-      url = "${assets}/swaar-1.0/b210-kintex7-swaar-capability-ca08000000000006.bin";
-      sha256 = "548f4309319a1a178ee1e6324ddbf4c02b0b4ac745249ecdb8cfa099d1ad566f";
+      url = "${assets}/b210-kintex7-swaar-capability-56404a1ab7690ec0.bin";
+      sha256 = "913505eb9f705135d8f5f3f6dd03ba22d23cbd118b3f1141c9d98fbfea568f40";
     };
     wideband = pkgs.fetchurl {
-      url = "${assets}/swaar-1.1-wideband-preview.1/b210-kintex7-swaar-wideband-b61fb8fffd2402e1.bin";
+      url = "${assets}/b210-kintex7-swaar-wideband-b61fb8fffd2402e1.bin";
       sha256 = "1ae1c17cb009d562326ef94f357ae7b91cb25b8829348e8494385dc217e66f75";
     };
   };

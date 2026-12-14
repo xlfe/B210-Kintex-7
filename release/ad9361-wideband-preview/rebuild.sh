@@ -56,5 +56,5 @@ case "$bitgen_status" in
         ;;
     *) exit "$bitgen_status" ;;
 esac
-expected=$(awk '$2 == "b210-kintex7-swaar-wideband-b61fb8fffd2402e1.bin" {print $1}' "$report/SHA256SUMS.txt")
+expected=$(awk '$2 == "b210-kintex7-swaar-wideband-b61fb8fffd2402e1.bin" {print $1}' "$report/../swaar-1.1-preview/SHA256SUMS.txt")
 printf '%s  b200.bin\n' "$expected" | sha256sum -c
