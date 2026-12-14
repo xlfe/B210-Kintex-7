@@ -9,11 +9,16 @@ This fork keeps OpenSourceSDRLab's schematic, mechanical files and FPGA source p
   <img src="images/B210-Kintex-7-angle-1.jpg" alt="B210 Kintex-7, angled view" width="45%">
 </p>
 
+## Current release
+
+[SWAAR 1.1 preview 1](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.1-preview.1) is the current
+release for both FPGA images and both Nix defaults. See the
+[downloads](#downloads-releases) and [release notes](release/swaar-1.1-preview/RELEASE-NOTES.md).
+
 ## What this fork changes
 
-Each item below was added by one commit on the `B210-Kintex7-SWAAR`
-branch. Each commit is a state that was built and tested. Its evidence
-summary is in [docs/evidence](docs/evidence).
+The [evidence summaries](docs/evidence) describe the earlier FPGA work.
+The current release notes describe the image-specific qualification.
 
 ### 1. Foundation: reproducible build, identity, test patterns and clock-crossing fixes
 
@@ -106,9 +111,8 @@ Design notes: [F4a](docs/SDR-F4a-gnss-uart.md),
 - **GNSS sentence translation.** GN talker sentences are translated to
   GP with regenerated checksums, so UHD's GPS parser accepts them.
 
-Known issue in this commit: the eight C2c receivers break a direct UHD
-start at a 56 MHz master clock, and a stepped start from 16 MHz is
-needed. Commit 5 replaces these receivers and removes the problem.
+The original C2c receivers required a stepped UHD start from 16 MHz.
+The released Mixed N=8 image starts directly at a 56 MHz master clock.
 
 Evidence: [spectrum and narrowband](docs/evidence/4-spectrum-narrowband.md).
 Design notes: [C2a](docs/SDR-C2a-fpga-spectrum.md),
@@ -137,8 +141,8 @@ Design notes: [C2a](docs/SDR-C2a-fpga-spectrum.md),
   broke a direct UHD start, are replaced.
 - **FPGA DNA readback.** Each board's FPGA identity is readable.
 
-This is the source of the released capability image. To rebuild it
-and check the hash, see [release/mixed-n8](release/mixed-n8/README.md).
+The [capability rebuild recipe](release/mixed-n8-ad9361-preview/README.md)
+starts from the Mixed N=8 source and applies the current release fixes.
 
 Evidence: [capability mode](docs/evidence/5-capability.md). Design
 note: [capability mode](docs/SDR-capability-mode.md).
@@ -150,23 +154,26 @@ and spectrum control, with tests, and C++ tools: an offline frame
 decoder, an FPGA DNA reader and the reference receiver used to qualify
 this release. See [host/README.md](host/README.md).
 
-### 7. Release swaar-1.0
+### 7. AD9361 channel mapping and receive startup
 
-The partially tested [SWAAR 1.1 preview](release/swaar-1.1-preview/RELEASE-NOTES.md)
-updates the AD9361 interface in both FPGA images.
-The image downloads below are the SWAAR 1.0 release.
+Both images use corrected AD9361 frame order, a frame-phased clock,
+and calibrated FPGA input delay. The half-band filters clear between
+receive bursts so both channels start with the same filter state.
 
-Two FPGA images, released together on 12 December 2026:
+| Physical receive-only jack | UHD subdevice | UHD antenna |
+| --- | --- | --- |
+| RX1 | `A:A` | `RX2` |
+| RX2 | `A:B` | `RX2` |
 
-- **Capability** (`b210-kintex7-swaar-capability-ca08000000000006.bin`),
-  from this branch: FPGA spectrum and mixed-rate narrowband lanes.
-- **Wideband** (`b210-kintex7-swaar-wideband-5c12000000000021.bin`),
-  from the `B210-Kintex7-SWAAR-wideband` branch: standard full-rate IQ
-  with every fix and no capability mode.
+The patched [`uhd`](uhd) submodule can discover FPGA identities with
+`uhd_find_devices --args type=b200,dna=any`. Use `dna=<FPGA DNA>` in the
+UHD device arguments to select a board when USB serials match. The same
+UHD build exposes the C0 stream used by the capability host tools.
 
-The patched UHD for capability mode is the [`uhd`](uhd) submodule.
-Release notes, qualified operating points and known limitations:
-[release/RELEASE-NOTES.md](release/RELEASE-NOTES.md).
+This preview is partially tested. Wideband passed the Board 2 jack and
+receive restart checks. Mixed N=8 passed the short Board 2 checks in both
+ordinary RX profiles. See the [release notes](release/swaar-1.1-preview/RELEASE-NOTES.md)
+for the remaining sustained tests and board coverage.
 
 ### 8. Nix deployment
 
@@ -217,7 +224,7 @@ github:xlfe/B210-Kintex-7/B210-Kintex7-SWAAR -- wideband uhd_usrp_probe`.
 
 - RF transceiver: Analog Devices **AD9361**, 2 TX + 2 RX full duplex, 70 MHz to 6 GHz, up to 56 MHz real-time bandwidth
 - RF ports: TRX1, RX1, RX2, TRX2 on SMA connectors; frequency-divided RF front end as on the original USRP B210
-- FPGA: Xilinx **Kintex-7 XC7K325T** in place of the Spartan-6 of the original B210; FPGA project for **Vivado 2024.1**
+- FPGA: Xilinx **Kintex-7 XC7K325T** in place of the Spartan-6 of the original B210; released FPGA builds use **Vivado 2026.2**
 - Host interface: **USB 3.0 Type-C** through a Cypress/Infineon CYUSB3014 (FX3) controller
 - Timing: external **10 MHz** and **PPS** inputs (MMCX) and an **onboard GPS module** (MMCX antenna input); the GPSDO slot of the original B210 is removed
 - Size: 70 × 97 × 11.5 mm
@@ -226,7 +233,7 @@ github:xlfe/B210-Kintex-7/B210-Kintex7-SWAAR -- wideband uhd_usrp_probe`.
 ## Quick start
 
 1. Install UHD from Ettus Research (Windows installer, or the `uhd-host` package on Ubuntu) and download its standard images.
-2. From the [Releases](../../releases) page, choose an image: **wideband** for standard full-rate IQ with stock UHD, or **capability** for FPGA spectrum and narrowband lanes. Copy it to the UHD images folder as `usrp_b210_fpga.bin`.
+2. Choose the current [wideband or capability image](#downloads-releases). Install it as `usrp_b210_fpga.bin` in the UHD images folder, or pass its absolute path with the UHD device argument `fpga=`.
 3. Connect the board to a USB 3.0 port and run `uhd_find_devices` and `uhd_usrp_probe`.
 4. For capability mode, build the patched UHD from the `uhd` submodule (`git submodule update --init`) and the [host tools](host/README.md).
 
@@ -255,13 +262,15 @@ The detailed user manual (Windows and Ubuntu setup, SDRangel, URH, GNU Radio, SD
 
 ## Downloads (Releases)
 
-Large and prebuilt files are attached to the [Releases](../../releases) page instead of being stored in the repository:
+Both images are attached to [SWAAR 1.1 preview 1](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.1-preview.1).
 
-| File | Contents |
-|---|---|
-| `b210-kintex7-swaar-capability-ca08000000000006.bin` | Capability image, release swaar-1.0 |
-| `b210-kintex7-swaar-wideband-5c12000000000021.bin` | Wideband image, release swaar-1.0 |
-| `SHA256SUMS.txt` | SHA-256 checksums of the files above, also in [release/SHA256SUMS.txt](release/SHA256SUMS.txt) |
+| File | Use |
+| --- | --- |
+| [Wideband `.bin`](https://github.com/xlfe/B210-Kintex-7/releases/download/swaar-1.1-preview.1/b210-kintex7-swaar-wideband-b61fb8fffd2402e1.bin) | Standalone full-rate SC12 IQ with stock or patched UHD. [Rebuild](release/ad9361-wideband-preview/README.md) |
+| [Capability `.bin`](https://github.com/xlfe/B210-Kintex-7/releases/download/swaar-1.1-preview.1/b210-kintex7-swaar-capability-56404a1ab7690ec0.bin) | Mixed N=8 spectrum and eight narrowband lanes with patched UHD. [Rebuild](release/mixed-n8-ad9361-preview/README.md) |
+| [SHA256SUMS.txt](https://github.com/xlfe/B210-Kintex-7/releases/download/swaar-1.1-preview.1/SHA256SUMS.txt) | Checksums for both images. [Repository copy](release/swaar-1.1-preview/SHA256SUMS.txt) |
+
+Earlier images are available in [SWAAR 1.0](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.0) and the [release archive](https://github.com/xlfe/B210-Kintex-7/releases).
 
 The vendor's original image (`B210-Kintex-7_FPGA-image_Vivado2024.1.zip`, FPGA image V2.0) is on OpenSourceSDRLab's own repository.
 
