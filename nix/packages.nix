@@ -19,7 +19,7 @@ let
     };
   };
 
-  # UHD 4.11.0.0 with the C0 extension patches from the public fork.
+  # UHD 4.11.0.0 with C0 extensions and B210 FPGA DNA selection.
   uhd-swaar = pkgs.uhd.overrideAttrs (old: {
     pname = "uhd-swaar";
     # Keep the exact upstream version: nixpkgs builds the stock images
@@ -28,8 +28,8 @@ let
     src = pkgs.fetchFromGitHub {
       owner = "xlfe";
       repo = "uhd";
-      rev = "f11f9dd011fa4dafa389ed1fa3470a3831e185b9";
-      hash = "sha256-P5bZkG+TMNkFb4ZwjbZuZQC+RQPjvRGxkZnj9o0wby0=";
+      rev = "e05437db9e8825155e7f7efda6216ab96b322b97";
+      hash = "sha256-qsT2vG5u7TZKZyaBPBCxkFVsQZDSZqewQBnnQK9Jmm0=";
     };
   });
 
