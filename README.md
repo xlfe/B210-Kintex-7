@@ -11,9 +11,9 @@ This fork keeps OpenSourceSDRLab's schematic, mechanical files and FPGA source p
 
 ## Current release
 
-[SWAAR 1.1 preview 1](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.1-preview.1) is the current
-release for both FPGA images and both Nix defaults. See the
-[downloads](#downloads-releases) and [release notes](release/swaar-1.1-preview/RELEASE-NOTES.md).
+[SWAAR 1.1 preview 2](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.1-preview.2) is the current
+host software release. It uses the FPGA images from preview 1. See the
+[downloads](#downloads-releases) and [release notes](release/swaar-1.1-preview.2/RELEASE-NOTES.md).
 
 ## What this fork changes
 
@@ -168,17 +168,19 @@ receive bursts so both channels start with the same filter state.
 The patched [`uhd`](uhd) submodule can discover FPGA identities with
 `uhd_find_devices --args type=b200,dna=any`. Use `dna=<FPGA DNA>` in the
 UHD device arguments to select a board when USB serials match. The same
-UHD build exposes the C0 stream used by the capability host tools.
+UHD build exposes the C0 stream used by the capability host tools
+and enables the receive chain while the C0 lease is active.
 
-This preview is partially tested. Wideband passed the Board 2 jack and
-receive restart checks. Mixed N=8 passed the short Board 2 checks in both
-ordinary RX profiles. See the [release notes](release/swaar-1.1-preview/RELEASE-NOTES.md)
-for the remaining sustained tests and board coverage.
+This host update reuses both preview 1 bitstreams. One B210 passed
+three consecutive ten-minute Mixed N=8 windows in each ordinary RX
+profile. Wideband retains its preview 1 jack and receive restart checks.
+See the [release notes](release/swaar-1.1-preview.2/RELEASE-NOTES.md)
+for test scope and remaining board coverage.
 
 ### 8. Nix deployment
 
-`flake.nix` pins both images to the latest release, including previews.
-The `wideband` and `capability` defaults use SWAAR 1.1 preview 1.
+The flake packages the preview 2 host software. Both image defaults
+fetch the verified preview 1 assets.
 
 The flake installs everything on one Nix or NixOS host:
 
@@ -270,7 +272,7 @@ Both images are attached to [SWAAR 1.1 preview 1](https://github.com/xlfe/B210-K
 | [Capability `.bin`](https://github.com/xlfe/B210-Kintex-7/releases/download/swaar-1.1-preview.1/b210-kintex7-swaar-capability-56404a1ab7690ec0.bin) | Mixed N=8 spectrum and eight narrowband lanes with patched UHD. [Rebuild](release/mixed-n8-ad9361-preview/README.md) |
 | [SHA256SUMS.txt](https://github.com/xlfe/B210-Kintex-7/releases/download/swaar-1.1-preview.1/SHA256SUMS.txt) | Checksums for both images. [Repository copy](release/swaar-1.1-preview/SHA256SUMS.txt) |
 
-Earlier images are available in [SWAAR 1.0](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.0) and the [release archive](https://github.com/xlfe/B210-Kintex-7/releases).
+Earlier releases include [SWAAR 1.1 preview 1](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.1-preview.1) and [SWAAR 1.0](https://github.com/xlfe/B210-Kintex-7/releases/tag/swaar-1.0). See the [release archive](https://github.com/xlfe/B210-Kintex-7/releases).
 
 The vendor's original image (`B210-Kintex-7_FPGA-image_Vivado2024.1.zip`, FPGA image V2.0) is on OpenSourceSDRLab's own repository.
 

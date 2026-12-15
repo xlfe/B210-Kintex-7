@@ -4,10 +4,11 @@
 let
   inherit (pkgs) lib;
 
-  release = "swaar-1.1-preview.1";
-  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download/${release}";
+  release = "swaar-1.1-preview.2";
+  imageRelease = "swaar-1.1-preview.1";
+  assets = "https://github.com/xlfe/B210-Kintex-7/releases/download/${imageRelease}";
 
-  # Pin the latest published image of each type, including previews.
+  # Retain the published FPGA assets for this host-only update.
   images = {
     capability = pkgs.fetchurl {
       url = "${assets}/b210-kintex7-swaar-capability-56404a1ab7690ec0.bin";
@@ -25,11 +26,10 @@ let
     # Keep the exact upstream version: nixpkgs builds the stock images
     # download URL (uhd-images_<version>.tar.xz) from it.
     version = "4.11.0.0";
-    src = pkgs.fetchFromGitHub {
-      owner = "xlfe";
-      repo = "uhd";
-      rev = "e05437db9e8825155e7f7efda6216ab96b322b97";
-      hash = "sha256-qsT2vG5u7TZKZyaBPBCxkFVsQZDSZqewQBnnQK9Jmm0=";
+    src = builtins.fetchGit {
+      url = "https://github.com/xlfe/uhd.git";
+      ref = "refs/heads/B210-Kintex7-SWAAR";
+      rev = "27689daf181462bd1e04a2ccc46b6bb053da5d87";
     };
   });
 
@@ -53,7 +53,7 @@ let
   # Host tools for capability mode.
   b210-swaar-host = pkgs.stdenv.mkDerivation {
     pname = "b210-swaar-host";
-    version = "swaar-1.0";
+    version = release;
     src = ../host;
     sourceRoot = "host/cpp";
     nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
