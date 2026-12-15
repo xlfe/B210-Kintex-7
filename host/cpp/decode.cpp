@@ -27,10 +27,13 @@ void print(const Packet& packet, std::span<const uint8_t> bytes)
                   << ",\"epoch\":" << lane.epoch << ",\"tick\":" << lane.first
                   << ",\"dropped\":" << lane.dropped << ",\"flags\":" << lane.flags
                   << ",\"iq\":[";
-        for (size_t j = 0; j < lane.samples * 2; ++j) {
+        for (size_t j = 0; j < lane.samples; ++j) {
             if (j) std::cout << ',';
-            const auto code = uint16_t(field(bytes, lane.offset + 2 * j, 2));
-            std::cout << std::bit_cast<int16_t>(code);
+            const auto word = uint32_t(field(bytes, lane.offset + 4 * j, 4));
+            const auto i_code = uint16_t(word >> 16);
+            const auto q_code = uint16_t(word);
+            std::cout << std::bit_cast<int16_t>(i_code) << ','
+                      << std::bit_cast<int16_t>(q_code);
         }
         std::cout << "]}";
     }

@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-import struct
 import subprocess
 import tempfile
 import unittest
@@ -47,8 +46,8 @@ class MixedRateTest(unittest.TestCase):
         native = os.environ["CAPABILITY_DECODER"]
         tick = (1 << 39) + 100
         frame = encode(SID, 0xFFFFFFFF, tick, 9, [
-            Lane(0, 1, 2, tick + 3, 12, struct.pack("<hh", -32768, 32767)),
-            Lane(3, 9, 8, tick, 0, struct.pack("<hhhh", -42, 42, 0, -1), 1),
+            Lane(0, 1, 2, tick + 3, 12, bytes.fromhex("00 80 34 12")),
+            Lane(3, 9, 8, tick, 0, bytes.fromhex("2a 00 d6 ff ff ff 00 00"), 1),
         ])[0]
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "frame.bin"
@@ -60,11 +59,12 @@ class MixedRateTest(unittest.TestCase):
             self.assertEqual(actual["cohort"], part.cohort)
             self.assertEqual(actual["present"], part.present)
             self.assertEqual((actual["part"], actual["parts"]), (part.index, part.count))
-            for lane, values in zip(part.lanes, actual["lanes"], strict=True):
+            expected_iq = ([4660, -32768], [-42, 42, 0, -1])
+            for lane, values, iq in zip(part.lanes, actual["lanes"], expected_iq, strict=True):
                 self.assertEqual(values, {
                     "lane": lane.lane, "sequence": lane.sequence, "epoch": lane.epoch,
                     "tick": lane.tick, "dropped": lane.dropped, "flags": lane.flags,
-                    "iq": list(struct.unpack("<" + "h" * (len(lane.iq) // 2), lane.iq)),
+                    "iq": iq,
                 })
             path.write_bytes(frame[:-8])
             self.assertEqual(subprocess.run([native, path], capture_output=True).returncode, 1)

@@ -53,6 +53,9 @@ b210-capability-rx DEVICE_ARGS EXPECTED_BOARD_DNA SECONDS_PER_STAGE OUTPUT [BUIL
 Read the board's DNA with `b210-read-dna` first. Use build ID
 `ca08000000000006` for the released capability image.
 
+The decoder emits each JSON `iq` pair in I, Q order. In a C2MX v1
+payload word, I occupies bits 31:16 and Q occupies bits 15:0.
+
 With `test_codec.py`, set `CAPABILITY_DECODER` to the built
 `b210-capability-decode` to cross-check the native decoder against the
 Python one.
